@@ -169,3 +169,39 @@ func (ts *SignupTestSuite) TestSignupRequestBodyTooLarge() {
 	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&data))
 	require.Equal(ts.T(), "request_entity_too_large", data["error_code"])
 }
+
+// TestSignupDefaultRole checks the role stored on a new user, with
+// GOTRUE_JWT_DEFAULT_GROUP_NAME empty and with an explicit value.
+func (ts *SignupTestSuite) TestSignupDefaultRole() {
+	prev := ts.Config.JWT.DefaultGroupName
+	defer func() { ts.Config.JWT.DefaultGroupName = prev }()
+
+	cases := []struct {
+		desc, groupName, email, role string
+	}{
+		{"Unset", "", "unset@example.com", "authenticated"},
+		{"Explicit", "custom_role", "explicit@example.com", "custom_role"},
+	}
+
+	for _, c := range cases {
+		ts.Run(c.desc, func() {
+			ts.Config.JWT.DefaultGroupName = c.groupName
+
+			var buffer bytes.Buffer
+			require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{
+				"email":    c.email,
+				"password": "test123",
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/signup", &buffer)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+
+			ts.API.handler.ServeHTTP(w, req)
+			require.Equal(ts.T(), http.StatusOK, w.Code)
+
+			u, err := models.FindUserByEmailAndAudience(ts.API.db, c.email, ts.Config.JWT.Aud)
+			require.NoError(ts.T(), err)
+			assert.Equal(ts.T(), c.role, u.Role)
+		})
+	}
+}
