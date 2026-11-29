@@ -46,3 +46,37 @@ func TestGetUserDataUsesOwnerFromTokenWhenUsersMeForbidden(t *testing.T) {
 		t.Fatalf("metadata: %#v", data.Metadata)
 	}
 }
+
+func TestGetUserDataFallsBackWhenTokenOwnerIsIncomplete(t *testing.T) {
+	person := map[string]interface{}{"email": "token@example.com"}
+	owners := map[string]interface{}{
+		"absent":           nil,
+		"workspace":        map[string]interface{}{"type": "workspace", "workspace": true},
+		"malformed":        "user",
+		"user without id":  map[string]interface{}{"user": map[string]interface{}{"name": "Token", "person": person}},
+		"name only":        map[string]interface{}{"user": map[string]interface{}{"name": "Token"}},
+		"email only":       map[string]interface{}{"user": map[string]interface{}{"person": person}},
+		"id without email": map[string]interface{}{"user": map[string]interface{}{"id": "token-user", "name": "Token"}},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"bot":{"owner":{"user":{"id":"me-user","name":"Me","person":{"email":"me@example.com"}}}}}`))
+	}))
+	defer srv.Close()
+
+	for name, owner := range owners {
+		t.Run(name, func(t *testing.T) {
+			tok := (&oauth2.Token{AccessToken: "notion_token"}).WithExtra(map[string]interface{}{
+				"owner": owner,
+			})
+
+			data, err := notionProvider{APIPath: srv.URL}.GetUserData(context.Background(), tok)
+			if err != nil {
+				t.Fatalf("GetUserData: %v", err)
+			}
+			if data.Metadata.Subject != "me-user" || data.Metadata.ProviderId != "me-user" {
+				t.Fatalf("metadata: %#v", data.Metadata)
+			}
+		})
+	}
+}

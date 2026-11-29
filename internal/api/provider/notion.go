@@ -69,7 +69,7 @@ func (g notionProvider) RequiresPKCE() bool {
 
 func (g notionProvider) GetUserData(ctx context.Context, tok *oauth2.Token) (*UserProvidedData, error) {
 	// Notion's token response already includes owner.user. /v1/users/me rejects
-	// some OAuth tokens with 403, so prefer the token payload when it is present.
+	// some OAuth tokens with 403, so prefer the token payload when it carries an id and an email.
 	if u, ok := notionUserFromToken(tok); ok {
 		return notionProvidedData(g.APIPath, u), nil
 	}
@@ -99,7 +99,8 @@ func notionUserFromToken(tok *oauth2.Token) (notionUser, bool) {
 	if err := json.Unmarshal(raw, &u); err != nil {
 		return notionUser{}, false
 	}
-	if u.Bot.Owner.User.ID == "" && u.Bot.Owner.User.Person.Email == "" && u.Bot.Owner.User.Name == "" {
+	// An owner without both is incomplete; ask /v1/users/me instead.
+	if u.Bot.Owner.User.ID == "" || u.Bot.Owner.User.Person.Email == "" {
 		return notionUser{}, false
 	}
 	return u, true
