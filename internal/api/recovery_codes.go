@@ -452,6 +452,9 @@ func (a *API) RecoveryCodesVerify(w http.ResponseWriter, r *http.Request) error 
 }
 
 // RecoveryCodesDelete revokes the user's recovery-code factor.
+//
+// Scheduled for removal: unenrolling the user's last usable second factor
+// already removes the recovery codes, so clients no longer need to call this.
 func (a *API) RecoveryCodesDelete(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	user := getUser(ctx)
@@ -477,21 +480,7 @@ func (a *API) RecoveryCodesDelete(w http.ResponseWriter, r *http.Request) error 
 	}
 
 	err = db.Transaction(func(tx *storage.Connection) error {
-		if terr := tx.Destroy(factor); terr != nil {
-			return apierrors.NewInternalServerError("Database error deleting recovery code factor").WithInternalError(terr)
-		}
-
-		if terr := models.NewAuditLogEntry(config.AuditLog, r, tx, user, models.RecoveryCodesDeletedAction, utilities.GetIPAddress(r), map[string]any{
-			"factor_id": factor.ID,
-		}); terr != nil {
-			return terr
-		}
-
-		if terr := factor.DowngradeSessionsToAAL1(tx); terr != nil {
-			return apierrors.NewInternalServerError("Database error downgrading sessions").WithInternalError(terr)
-		}
-
-		return nil
+		return a.deleteRecoveryCodeFactor(r, tx, user, factor)
 	})
 	if err != nil {
 		return err
@@ -506,4 +495,25 @@ func (a *API) RecoveryCodesDelete(w http.ResponseWriter, r *http.Request) error 
 	return sendJSON(w, http.StatusOK, &UnenrollFactorResponse{
 		ID: factor.ID,
 	})
+}
+
+// deleteRecoveryCodeFactor removes the user's recovery-code factor and all of
+// its codes inside the caller's transaction. Recovery codes are removed when
+// the user's last usable second factor is unenrolled.
+func (a *API) deleteRecoveryCodeFactor(r *http.Request, tx *storage.Connection, user *models.User, factor *models.Factor) error {
+	if terr := tx.Destroy(factor); terr != nil {
+		return apierrors.NewInternalServerError("Database error deleting recovery code factor").WithInternalError(terr)
+	}
+
+	if terr := models.NewAuditLogEntry(a.config.AuditLog, r, tx, user, models.RecoveryCodesDeletedAction, utilities.GetIPAddress(r), map[string]any{
+		"factor_id": factor.ID,
+	}); terr != nil {
+		return terr
+	}
+
+	if terr := factor.DowngradeSessionsToAAL1(tx); terr != nil {
+		return apierrors.NewInternalServerError("Database error downgrading sessions").WithInternalError(terr)
+	}
+
+	return nil
 }

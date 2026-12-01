@@ -1079,22 +1079,27 @@ func (a *API) UnenrollFactor(w http.ResponseWriter, r *http.Request) error {
 	err = db.Transaction(func(tx *storage.Connection) error {
 		var terr error
 
-		// Recovery codes can never be a user's only second factor.
+		// Recovery codes can never be a user's only second factor, so they
+		// are removed together with the last usable one.
+		var recoveryFactor *models.Factor
 		if factor.IsVerified() {
-			_, terr := models.FindRecoveryCodeSetForUpdate(tx, user.ID)
+			set, terr := models.FindRecoveryCodeSetForUpdate(tx, user.ID)
 			if terr == nil {
 				if terr := tx.Load(user, "Factors"); terr != nil {
 					return apierrors.NewInternalServerError("Database error loading factors").WithInternalError(terr)
 				}
 
 				if !hasUsableNonRecoveryFactor(config, user.Factors, factor.ID) {
-					return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeMFARecoveryCodesSoleFactor, "Recovery codes cannot be the only verified factor. Please enroll another factor before unenrolling this one or delete your recovery codes.")
+					recoveryFactor, terr = models.FindFactorByFactorID(tx, set.MFAFactorID)
+					if terr != nil {
+						return apierrors.NewInternalServerError("Database error finding recovery code factor").WithInternalError(terr)
+					}
 				}
 			} else if !models.IsNotFoundError(terr) {
 				return apierrors.NewInternalServerError("Database error locking recovery code set").WithInternalError(terr)
 			}
 
-			// no recovery codes are enrolled, nothing to protect.
+			// no recovery codes are enrolled, nothing to remove.
 		}
 
 		if terr := tx.Destroy(factor); terr != nil {
@@ -1109,6 +1114,9 @@ func (a *API) UnenrollFactor(w http.ResponseWriter, r *http.Request) error {
 		}
 		if terr = factor.DowngradeSessionsToAAL1(tx); terr != nil {
 			return terr
+		}
+		if recoveryFactor != nil {
+			return a.deleteRecoveryCodeFactor(r, tx, user, recoveryFactor)
 		}
 		return nil
 	})
