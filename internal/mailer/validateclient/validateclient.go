@@ -60,7 +60,6 @@ var invalidHostMap = map[string]bool{
 
 	// These are not email providers, but people often use them.
 	"anonymous.com": true,
-	"email.com":     true,
 }
 
 // We skip checking hosts for some of the biggest well known public email
