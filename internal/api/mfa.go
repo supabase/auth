@@ -489,6 +489,18 @@ func (a *API) challengeTOTPFactor(w http.ResponseWriter, r *http.Request) error 
 	})
 }
 
+// webAuthnExcludeList returns the descriptors of the user's verified WebAuthn
+// credentials, for use as the excludeCredentials of a registration.
+//
+// Each descriptor carries the transports recorded when the credential was
+// registered, and none if there are none. Clients only apply an exclusion to
+// the authenticators its transports name, so made-up transports let an
+// authenticator register a second credential, which on a platform
+// authenticator replaces the first.
+func webAuthnExcludeList(user *models.User) []wbnprotocol.CredentialDescriptor {
+	return webauthn.Credentials(user.WebAuthnCredentials()).CredentialDescriptors()
+}
+
 func (a *API) challengeWebAuthnFactor(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	db := a.db.WithContext(ctx)
@@ -511,15 +523,7 @@ func (a *API) challengeWebAuthnFactor(w http.ResponseWriter, r *http.Request) er
 	var challenge *models.Challenge
 	if factor.IsUnverified() {
 		// Get existing WebAuthn credentials to exclude duplicates
-		excludeList := []wbnprotocol.CredentialDescriptor{}
-		existingCredentials := user.WebAuthnCredentials()
-		for _, cred := range existingCredentials {
-			excludeList = append(excludeList, wbnprotocol.CredentialDescriptor{
-				Type:         wbnprotocol.PublicKeyCredentialType,
-				CredentialID: cred.ID,
-				Transport:    []wbnprotocol.AuthenticatorTransport{"usb", "nfc"},
-			})
-		}
+		excludeList := webAuthnExcludeList(user)
 
 		options, session, err := webAuthn.BeginRegistration(user, webauthn.WithExclusions(excludeList))
 		if err != nil {
