@@ -1148,7 +1148,7 @@ paths:
           $ref: "#/components/responses/BadRequestResponse"
         422:
           description: >
-            Unprocessable entity. Returned when the factor is a recovery-code factor (use `DELETE /factors/recovery-codes` instead), or when the session does not have the required AAL.
+            Unprocessable entity. Returned when the factor is a recovery-code factor, which cannot be unenrolled directly, or when the session does not have the required AAL.
           content:
             application/json:
               schema:
@@ -1205,7 +1205,7 @@ paths:
     post:
       summary: Generate the user's one-time set of MFA recovery codes.
       description: >
-        Creates a verified `recovery_code` factor together with a set of single-use codes. The plaintext codes are returned exactly once, in canonical form. Requires an AAL2 session and at least one other verified factor, because recovery codes can never be the user's only second factor. Use `POST /factors/recovery-codes/regenerate` to rotate an existing set. Recovery codes are removed automatically when the user's last usable second factor is unenrolled with `DELETE /factors/{factorId}`.
+        Creates a verified `recovery_code` factor together with a set of single-use codes. The plaintext codes are returned exactly once, in canonical form. Requires an AAL2 session and at least one other verified factor, because recovery codes can never be the user's only second factor. Use `POST /factors/recovery-codes/regenerate` to rotate an existing set. Recovery codes cannot be deleted on their own: they are removed when the user's last usable second factor is unenrolled with `DELETE /factors/{factorId}`.
       tags:
         - user
       security:
@@ -1275,54 +1275,6 @@ paths:
                   summary: too_many_enrolled_mfa_factors
                   value:
                     error_code: too_many_enrolled_mfa_factors
-    delete:
-      summary: Revoke the user's MFA recovery codes.
-      deprecated: true
-      description: >
-        Deprecated and scheduled for removal: recovery codes are removed automatically when the user's last usable second factor is unenrolled with `DELETE /factors/{factorId}`, so clients should stop calling this endpoint. Removes the recovery-code factor and all of its codes. Sessions that reached AAL2 with a recovery code are downgraded to AAL1. Requires an AAL2 session. Works regardless of whether recovery-code enrollment or verification is enabled on the server.
-      tags:
-        - user
-      security:
-        - APIKeyAuth: []
-          UserAuth: []
-      responses:
-        200:
-          description: The recovery-code factor was removed.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  id:
-                    type: string
-                    format: uuid
-                    example: 2b306a77-21dc-4110-ba71-537cb56b9e98
-        403:
-          description: Forbidden error. Requires an AAL2 session; anonymous users cannot use recovery codes.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorSchema"
-              examples:
-                example:
-                  summary: insufficient_aal
-                  value:
-                    error_code: insufficient_aal
-                example1:
-                  summary: no_authorization
-                  value:
-                    error_code: no_authorization
-        404:
-          description: The user has not enrolled recovery codes.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorSchema"
-              examples:
-                example:
-                  summary: mfa_factor_not_found
-                  value:
-                    error_code: mfa_factor_not_found
 
   /factors/recovery-codes/verify:
     post:
