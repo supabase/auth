@@ -988,8 +988,12 @@ func (h *HTTPHookSecrets) Decode(value string) error {
 }
 
 type ExtensibilityPointConfiguration struct {
-	URI     string `json:"uri"`
-	Enabled bool   `json:"enabled"`
+	URI string `json:"uri"`
+	// URIs is an ordered list of hooks that run as a chain instead of the
+	// single URI. Only the custom access token hook supports it, and only
+	// with Postgres function URIs.
+	URIs    []string `json:"uris" envconfig:"uris"`
+	Enabled bool     `json:"enabled"`
 	// For internal use together with Postgres Hook. Not publicly exposed.
 	HookName string `json:"-"`
 	// We use | as a separator for keys and : as a separator for keys within a keypair. For instance: v1,whsec_test|v1a,whpk_myother:v1a,whsk_testkey|v1,whsec_secret3
@@ -1011,10 +1015,25 @@ func (h *HookConfiguration) Validate() error {
 			return err
 		}
 	}
+	for _, point := range []ExtensibilityPointConfiguration{
+		h.MFAVerificationAttempt,
+		h.PasswordVerificationAttempt,
+		h.SendSMS,
+		h.SendEmail,
+		h.BeforeUserCreated,
+		h.AfterUserCreated,
+	} {
+		if len(point.URIs) > 0 {
+			return fmt.Errorf("uris is only supported for the custom access token hook")
+		}
+	}
 	return nil
 }
 
 func (e *ExtensibilityPointConfiguration) ValidateExtensibilityPoint() error {
+	if len(e.URIs) > 0 {
+		return e.validateURIs()
+	}
 	if e.URI == "" {
 		return nil
 	}
@@ -1036,6 +1055,50 @@ func (e *ExtensibilityPointConfiguration) ValidateExtensibilityPoint() error {
 	default:
 		return fmt.Errorf("only postgres hooks and HTTPS functions are supported at the moment")
 	}
+}
+
+func (e *ExtensibilityPointConfiguration) validateURIs() error {
+	if e.URI != "" {
+		return fmt.Errorf("set either uri or uris, not both")
+	}
+	for _, uri := range e.URIs {
+		u, err := url.Parse(uri)
+		if err != nil {
+			return err
+		}
+		if strings.ToLower(u.Scheme) != "pg-functions" {
+			return fmt.Errorf("uris only supports postgres hooks: %q", uri)
+		}
+		if err := validatePostgresPath(u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Points returns the hooks to run for this extensibility point, in order. It
+// is a list of one built from URI, or one entry per element of URIs with the
+// Postgres function name populated.
+func (e *ExtensibilityPointConfiguration) Points() ([]ExtensibilityPointConfiguration, error) {
+	if len(e.URIs) == 0 {
+		return []ExtensibilityPointConfiguration{*e}, nil
+	}
+	points := make([]ExtensibilityPointConfiguration, 0, len(e.URIs))
+	for _, uri := range e.URIs {
+		point := ExtensibilityPointConfiguration{
+			URI:             uri,
+			Enabled:         e.Enabled,
+			HTTPHookSecrets: e.HTTPHookSecrets,
+		}
+		if err := point.ValidateExtensibilityPoint(); err != nil {
+			return nil, err
+		}
+		if err := point.PopulateExtensibilityPoint(); err != nil {
+			return nil, err
+		}
+		points = append(points, point)
+	}
+	return points, nil
 }
 
 func validatePostgresPath(u *url.URL) error {

@@ -2,6 +2,7 @@ package v0hooks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -122,13 +123,13 @@ func (o *Manager) invokeHook(
 			r.Context(), &o.config.Hook.PasswordVerificationAttempt, conn, input, output)
 
 	case *CustomAccessTokenInput:
-		_, ok := output.(*CustomAccessTokenOutput)
+		out, ok := output.(*CustomAccessTokenOutput)
 		if !ok {
 			return apierrors.NewInternalServerError(
 				"output should be *hooks.CustomAccessTokenOutput")
 		}
-		return o.dispatch(
-			r.Context(), &o.config.Hook.CustomAccessToken, conn, input, output)
+		return o.dispatchChain(
+			r.Context(), &o.config.Hook.CustomAccessToken, conn, input, out)
 
 	case *BeforeUserCreatedInput:
 		if _, ok := output.(*BeforeUserCreatedOutput); !ok {
@@ -147,6 +148,55 @@ func (o *Manager) invokeHook(
 		return o.dispatch(
 			r.Context(), &o.config.Hook.AfterUserCreated, conn, input, output)
 	}
+}
+
+// dispatchChain runs each hook of a custom access token chain in order. Each
+// hook receives the input with its claims replaced by the claims the previous
+// hook returned. The first hook that fails stops the chain and its error is
+// returned. With a single URI it behaves exactly like dispatch.
+func (o *Manager) dispatchChain(
+	ctx context.Context,
+	hookConfig *conf.ExtensibilityPointConfiguration,
+	conn *storage.Connection,
+	input any,
+	output *CustomAccessTokenOutput,
+) error {
+	points, err := hookConfig.Points()
+	if err != nil {
+		return apierrors.NewInternalServerError(
+			"Invalid hook configuration.").WithInternalError(err)
+	}
+	if len(points) == 1 {
+		return o.dispatch(ctx, &points[0], conn, input, output)
+	}
+
+	// Later hooks get the original input as a JSON object so that every
+	// field other than the claims is passed on unchanged.
+	data, err := json.Marshal(input)
+	if err != nil {
+		return apierrors.NewInternalServerError(
+			"Error marshaling JSON input.").WithInternalError(err)
+	}
+	var next map[string]any
+	if err := json.Unmarshal(data, &next); err != nil {
+		return apierrors.NewInternalServerError(
+			"Error unmarshaling JSON input.").WithInternalError(err)
+	}
+
+	for i := range points {
+		var hookInput any = input
+		if i > 0 {
+			next["claims"] = output.Claims
+			hookInput = next
+			// A hook that returns null must not pass the previous
+			// claims through, as with a single hook.
+			output.Claims = nil
+		}
+		if err := o.dispatch(ctx, &points[i], conn, hookInput, output); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (o *Manager) dispatch(

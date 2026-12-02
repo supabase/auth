@@ -521,6 +521,128 @@ func TestHooks(t *testing.T) {
 	}
 }
 
+func TestCustomAccessTokenChain(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*10)
+	defer cancel()
+
+	globalCfg := e2e.Must(e2e.Config())
+	db := e2e.Must(e2e.Conn(globalCfg))
+	httpDr := hookshttp.New(hookshttp.WithTimeout(time.Second / 10))
+	pgfuncDr := hookspgfunc.New(db, hookspgfunc.WithTimeout(time.Second/10))
+	mr := NewManager(globalCfg, httpDr, pgfuncDr)
+
+	const sql = `
+		create or replace function
+			v0hooks_test_chain_first(input jsonb)
+		returns jsonb as $$
+		begin
+			return jsonb_build_object('claims',
+				input->'claims' || '{"first": "ran"}'::jsonb);
+		end; $$ language plpgsql;
+
+		create or replace function
+			v0hooks_test_chain_second(input jsonb)
+		returns jsonb as $$
+		begin
+			return jsonb_build_object('claims',
+				input->'claims' || jsonb_build_object(
+					'second_saw_first', input->'claims'->'first',
+					'second_saw_user_id', input->'user_id',
+					'second_saw_method', input->'authentication_method',
+					'second_saw_hook', input->'metadata'->'name'));
+		end; $$ language plpgsql;
+
+		create or replace function
+			v0hooks_test_chain_reject(input jsonb)
+		returns jsonb as $$
+		begin
+			return '{"error": {"message": "sign-in refused", "http_code": 403}}'::jsonb;
+		end; $$ language plpgsql;
+
+		create or replace function
+			v0hooks_test_chain_must_not_run(input jsonb)
+		returns jsonb as $$
+		begin
+			raise exception 'must not run';
+		end; $$ language plpgsql;
+
+		create or replace function
+			v0hooks_test_chain_null(input jsonb)
+		returns jsonb as $$
+		begin
+			return null;
+		end; $$ language plpgsql;`
+	require.NoError(t, db.RawQuery(sql).Exec())
+
+	uri := func(name string) string {
+		return "pg-functions://postgres/auth/v0hooks_test_chain_" + name
+	}
+	newInput := func() *CustomAccessTokenInput {
+		return &CustomAccessTokenInput{
+			UserID:               testUUID,
+			AuthenticationMethod: "password",
+			Claims: &AccessTokenClaims{
+				RegisteredClaims: jwt.RegisteredClaims{Subject: "mysubject"},
+				Role:             "authenticated",
+			},
+		}
+	}
+	invoke := func(t *testing.T, uris ...string) (*CustomAccessTokenOutput, error) {
+		globalCfg.Hook.CustomAccessToken = conf.ExtensibilityPointConfiguration{
+			Enabled: true,
+			URIs:    uris,
+		}
+		htr := httptest.NewRequestWithContext(ctx, "POST", "/token", nil)
+		req := newInput()
+		req.Metadata = NewMetadata(htr, CustomizeAccessToken)
+		res := &CustomAccessTokenOutput{}
+		return res, mr.InvokeHook(db, htr, req, res)
+	}
+
+	t.Run("claims flow through the chain in order", func(t *testing.T) {
+		res, err := invoke(t, uri("first"), uri("second"))
+		require.NoError(t, err)
+		require.Equal(t, "mysubject", res.Claims["sub"])
+		require.Equal(t, "authenticated", res.Claims["role"])
+		require.Equal(t, "ran", res.Claims["first"])
+		require.Equal(t, "ran", res.Claims["second_saw_first"])
+		require.Equal(t, testUUID.String(), res.Claims["second_saw_user_id"])
+		require.Equal(t, "password", res.Claims["second_saw_method"])
+		require.Equal(t, string(CustomizeAccessToken), res.Claims["second_saw_hook"])
+	})
+
+	t.Run("a list of one behaves like uri", func(t *testing.T) {
+		res, err := invoke(t, uri("first"))
+		require.NoError(t, err)
+		require.Equal(t, "ran", res.Claims["first"])
+		require.NotContains(t, res.Claims, "second_saw_first")
+	})
+
+	t.Run("the first error stops the chain", func(t *testing.T) {
+		_, err := invoke(t, uri("first"), uri("reject"), uri("must_not_run"))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "403: sign-in refused")
+	})
+
+	t.Run("a failing later hook fails the chain", func(t *testing.T) {
+		_, err := invoke(t, uri("first"), uri("must_not_run"))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "500: Error running hook URI")
+	})
+
+	t.Run("a null result does not pass earlier claims on", func(t *testing.T) {
+		res, err := invoke(t, uri("first"), uri("null"))
+		require.NoError(t, err)
+		require.Nil(t, res.Claims)
+	})
+
+	t.Run("an invalid uri in the chain is an error", func(t *testing.T) {
+		_, err := invoke(t, uri("first"), "pg-functions://postgres/auth")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "500: Invalid hook configuration")
+	})
+}
+
 func TestConfig(t *testing.T) {
 	globalCfg := &conf.GlobalConfiguration{
 		Hook: conf.HookConfiguration{
