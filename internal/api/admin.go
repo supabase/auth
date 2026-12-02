@@ -645,6 +645,11 @@ func (a *API) adminUserDelete(w http.ResponseWriter, r *http.Request) error {
 			}
 		} else {
 			if terr := tx.Destroy(user); terr != nil {
+				// A foreign key, restrict rule or trigger that refuses the delete is
+				// not a server failure: report it as a conflict the caller can act on.
+				if pgErr := utilities.NewPostgresError(terr); pgErr != nil {
+					return apierrors.NewHTTPError(http.StatusConflict, apierrors.ErrorCodeUserDeleteBlocked, "Database error deleting user: %s", pgErr.Message).WithInternalError(terr)
+				}
 				return apierrors.NewInternalServerError("Database error deleting user").WithInternalError(terr)
 			}
 		}
