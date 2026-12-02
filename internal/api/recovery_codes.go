@@ -476,6 +476,14 @@ func (a *API) RecoveryCodesDelete(w http.ResponseWriter, r *http.Request) error 
 		return apierrors.NewInternalServerError("Database error finding recovery code factor").WithInternalError(err)
 	}
 
+	// Recovery codes are never the user's only second factor, so deleting them
+	// from a session that reached AAL2 with a recovery code would always leave
+	// it at AAL1 on an account that still requires AAL2. A user who has lost
+	// their other factor would then be locked out with no way to recover.
+	if session.FactorID != nil && *session.FactorID == factor.ID {
+		return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeMFARecoveryCodesInUse, "Recovery codes cannot be deleted from a session that was verified with a recovery code. Verify with another factor first, or unenroll the factor you have lost access to.")
+	}
+
 	err = db.Transaction(func(tx *storage.Connection) error {
 		if terr := tx.Destroy(factor); terr != nil {
 			return apierrors.NewInternalServerError("Database error deleting recovery code factor").WithInternalError(terr)
