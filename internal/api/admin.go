@@ -723,6 +723,25 @@ func (a *API) adminUserUpdateFactor(w http.ResponseWriter, r *http.Request) erro
 			if err != nil {
 				return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Invalid phone number format (E.164 required)")
 			}
+			// A user can have only one phone factor per number, as when enrolling one.
+			if terr := tx.Load(user, "Factors"); terr != nil {
+				return apierrors.NewInternalServerError("Database error loading factors").WithInternalError(terr)
+			}
+			for i := range user.Factors {
+				other := &user.Factors[i]
+				if other.ID == factor.ID || !other.IsPhoneFactor() || other.Phone.String() != phone {
+					continue
+				}
+				if other.IsVerified() {
+					return apierrors.NewUnprocessableEntityError(
+						apierrors.ErrorCodeMFAVerifiedFactorExists,
+						"The user already has a verified phone factor with this phone number",
+					)
+				}
+				if terr := tx.Destroy(other); terr != nil {
+					return apierrors.NewInternalServerError("Database error deleting unverified phone factor").WithInternalError(terr)
+				}
+			}
 			if terr := factor.UpdatePhone(tx, phone); terr != nil {
 				return terr
 			}
