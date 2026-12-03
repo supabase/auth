@@ -1177,6 +1177,32 @@ func (ts *AdminTestSuite) TestAdminUserUpdateFactorPhoneOfAnotherFactor() {
 	require.NoError(ts.T(), err)
 }
 
+func (ts *AdminTestSuite) TestAdminUserUpdateFactorFriendlyNameOfAnotherFactor() {
+	u, err := models.NewUser("", "test-update-factor-name@example.com", "test", ts.Config.JWT.Aud, nil)
+	require.NoError(ts.T(), err, "Error making new user")
+	require.NoError(ts.T(), ts.API.db.Create(u), "Error creating user")
+
+	first := models.NewTOTPFactor(u, "first")
+	require.NoError(ts.T(), first.SetSecret("secretkey", ts.Config.Security.DBEncryption.Encrypt, ts.Config.Security.DBEncryption.EncryptionKeyID, ts.Config.Security.DBEncryption.EncryptionKey))
+	require.NoError(ts.T(), ts.API.db.Create(first), "Error saving new test factor")
+	second := models.NewTOTPFactor(u, "second")
+	require.NoError(ts.T(), second.SetSecret("secretkey", ts.Config.Security.DBEncryption.Encrypt, ts.Config.Security.DBEncryption.EncryptionKeyID, ts.Config.Security.DBEncryption.EncryptionKey))
+	require.NoError(ts.T(), ts.API.db.Create(second), "Error saving new test factor")
+
+	var buffer bytes.Buffer
+	require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{"friendly_name": "first"}))
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/users/%s/factors/%s/", u.ID, second.ID), &buffer)
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", ts.token))
+	ts.API.handler.ServeHTTP(w, req)
+	require.Equal(ts.T(), http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Contains(ts.T(), w.Body.String(), string(apierrors.ErrorCodeMFAFactorNameConflict))
+
+	unchanged, err := models.FindFactorByFactorID(ts.API.db, second.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), "second", unchanged.FriendlyName)
+}
+
 func (ts *AdminTestSuite) TestAdminUserCreateValidationErrors() {
 	cases := []struct {
 		desc   string
