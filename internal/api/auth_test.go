@@ -126,7 +126,7 @@ func (ts *AuthTestSuite) TestParseJWTClaims() {
 			},
 		},
 		{
-			desc: "EC key",
+			desc: "ECDSA P-256 key",
 			key: map[string]interface{}{
 				"kty":     "EC",
 				"x":       "5wsOh-DrNPpm9KkuydtgGs_cv3oNvtR9OdXywt12aS4",
@@ -136,6 +136,32 @@ func (ts *AuthTestSuite) TestParseJWTClaims() {
 				"kid":     "10646a77-f470-44a8-8400-2f988d9c9c1a",
 				"key_ops": []string{"sign", "verify"},
 				"alg":     "ES256",
+			},
+		},
+		{
+			desc: "ECDSA P-384 key",
+			key: map[string]interface{}{
+				"kty":     "EC",
+				"x":       "S5qOb5uzvj4lPn1zkJ4_bYQhL-8aCyShyplqUBLpWgvd3gpHFStrDDGM59-Na2ax",
+				"y":       "Dx0pEPNztqZYrnVTaQr6-3qBU0rNrKH74TBFyrHaQs4wot65JcX4PrV0ju-aU4rn",
+				"crv":     "P-384",
+				"d":       "qBThb16BeoYIZu37X4nqANtrdu0Hv9nYvZ2XZJuOgpfyqP1Oq73GffZcWoDn5U8b",
+				"kid":     "92d74b87-076e-4d23-a8fd-b1c86a9632a2",
+				"key_ops": []string{"sign", "verify"},
+				"alg":     "ES384",
+			},
+		},
+		{
+			desc: "ECDSA P-521 key",
+			key: map[string]interface{}{
+				"kty":     "EC",
+				"x":       "AT2BsGMa6kk8F2L4TJDukVCo5mu27OcHVfVsjyuiM1ebs_31ca8H6fAyLl1Y1cc3a9_qCOjqf-6OWjeo_VsrCWU6",
+				"y":       "ANls1l3Tx_JbR1tRN84_Swa2bKu55dFdkOgSFMFHZQKD2bnK2b_73fg1Fy6_bcqh7PFznBkkKWznH-kyDcPvJnHs",
+				"crv":     "P-521",
+				"d":       "ASLw9D88U-VKRyf0fncfBC8u-bvlb28ZiLawCGWWbn0iWjvUQt6uUO2HPN5oaaiAOFTSKBaX4isc1uWxVzbAAT4k",
+				"kid":     "20bec8ad-72e8-4293-947f-faf10328e932",
+				"key_ops": []string{"sign", "verify"},
+				"alg":     "ES512",
 			},
 		},
 		{
