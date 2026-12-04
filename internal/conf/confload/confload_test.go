@@ -31,6 +31,18 @@ func TestGlobal(t *testing.T) {
 	assert.Equal(t, "pg-functions://postgres/auth/count_failed_attempts", gc.Hook.MFAVerificationAttempt.URI)
 
 	{
+		os.Setenv("GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_URIS",
+			"pg-functions://postgres/a/check_sso,pg-functions://postgres/b/claims")
+		gc, err := LoadGlobal("")
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"pg-functions://postgres/a/check_sso",
+			"pg-functions://postgres/b/claims",
+		}, gc.Hook.CustomAccessToken.URIs)
+		os.Unsetenv("GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_URIS")
+	}
+
+	{
 		hdrs := gc.SMTP.NormalizedHeaders()
 		require.NoError(t, err)
 		assert.Equal(t, 1, len(hdrs["X-PM-Metadata-project-ref"]))
