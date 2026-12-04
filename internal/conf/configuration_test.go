@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kelseyhightower/envconfig"
 	"github.com/lestrrat-go/jwx/v2/jwa"
 	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/stretchr/testify/require"
@@ -1313,4 +1314,24 @@ func TestApplyDefaultsClampsOtpExp(t *testing.T) {
 			require.Positive(t, time.Duration(cfg.Sms.OtpExp)*time.Second)    // #nosec G115
 		})
 	}
+}
+
+func TestOAuthClientAssertionFile(t *testing.T) {
+	t.Setenv("GOTRUE_EXTERNAL_AZURE_CLIENT_ASSERTION_FILE", "/var/run/secrets/tokens/azure")
+
+	var c ProviderConfiguration
+	require.NoError(t, envconfig.Process("gotrue_external", &c))
+	require.Equal(t, "/var/run/secrets/tokens/azure", c.Azure.ClientAssertionFile)
+
+	o := OAuthProviderConfiguration{
+		Enabled:             true,
+		ClientID:            []string{"client-id"},
+		RedirectURI:         "https://project.supabase.co/auth/v1/callback",
+		ClientAssertionFile: "/var/run/secrets/tokens/azure",
+	}
+	require.NoError(t, o.ValidateOAuthClientAssertion())
+	require.EqualError(t, o.ValidateOAuth(), "missing OAuth secret")
+
+	o.ClientAssertionFile = ""
+	require.EqualError(t, o.ValidateOAuthClientAssertion(), "missing OAuth client assertion file")
 }
