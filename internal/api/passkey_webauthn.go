@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/models"
@@ -35,7 +36,30 @@ func (a *API) getPasskeyWebAuthn() (*webauthn.WebAuthn, error) {
 			ResidentKey:      protocol.ResidentKeyRequirementRequired,
 			UserVerification: protocol.VerificationPreferred,
 		},
+		// No extensions are requested, so any extension output a client returns is unsolicited.
+		// TODO(fm): this was the library's previous default, we can tighten this.
+		ExtensionsUnsolicitedOutputPolicy: protocol.UnsolicitedOutputPolicyIgnore,
 	})
+}
+
+// passkeyCredentialParameters returns the public key algorithms offered when
+// registering a passkey, most preferred first.
+func passkeyCredentialParameters() []protocol.CredentialParameter {
+	classical := webauthn.CredentialParametersDefault()
+
+	params := make([]protocol.CredentialParameter, 0, 3+len(classical))
+	for _, alg := range []webauthncose.COSEAlgorithmIdentifier{
+		webauthncose.AlgMLDSA44,
+		webauthncose.AlgMLDSA65,
+		webauthncose.AlgMLDSA87,
+	} {
+		params = append(params, protocol.CredentialParameter{
+			Type:      protocol.PublicKeyCredentialType,
+			Algorithm: alg,
+		})
+	}
+
+	return append(params, classical...)
 }
 
 // TODO(fm): webAuthnUser is a thin adapter that wraps a *models.User and returns passkey
