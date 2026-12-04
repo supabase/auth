@@ -63,6 +63,37 @@ func (ts *PasskeyTestSuite) TestRegisterPasskeyHappyPath() {
 	ts.True(models.IsNotFoundError(err))
 }
 
+// TestRegisterVerifyIgnoresUnsolicitedExtensionOutputs tests that a client returning an
+// extension output which was never requested does not fail the registration.
+func (ts *PasskeyTestSuite) TestRegisterVerifyIgnoresUnsolicitedExtensionOutputs() {
+	token := ts.generateToken(ts.TestUser, &ts.TestSession.ID)
+
+	w := ts.makeRequest(http.MethodPost, "http://localhost/passkeys/registration/options", nil, withBearerToken(token))
+	ts.Require().Equal(http.StatusOK, w.Code)
+
+	var optionsResp PasskeyRegistrationOptionsResponse
+	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&optionsResp))
+
+	authenticator := &virtualAuthenticator{
+		rpID:   ts.Config.WebAuthn.RPID,
+		origin: ts.Config.WebAuthn.RPOrigins[0],
+	}
+	credResp, err := authenticator.createCredential(optionsResp.Options)
+	require.NoError(ts.T(), err)
+
+	var credential map[string]any
+	require.NoError(ts.T(), json.Unmarshal(credResp.JSON, &credential))
+	credential["clientExtensionResults"] = map[string]any{
+		"credProps": map[string]any{"rk": true},
+	}
+
+	w = ts.makeRequest(http.MethodPost, "http://localhost/passkeys/registration/verify", map[string]any{
+		"challenge_id": optionsResp.ChallengeID,
+		"credential":   credential,
+	}, withBearerToken(token))
+	ts.Equal(http.StatusOK, w.Code)
+}
+
 // TestRegistrationOptionsSuccess tests that an authenticated user can get registration options.
 func (ts *PasskeyTestSuite) TestRegistrationOptionsSuccess() {
 	token := ts.generateToken(ts.TestUser, &ts.TestSession.ID)
