@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.199.1](https://github.com/supabase/auth/compare/v2.199.0...v2.199.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **mfa:** prevent lockout removing last factor after recovery sign-in ([#2976](https://github.com/supabase/auth/issues/2976)) ([de07a71](https://github.com/supabase/auth/commit/de07a71a7245e11076c5cc385afd6cd55b71ef76))
+
 ## [2.199.0](https://github.com/supabase/auth/compare/v2.198.0...v2.199.0) (2026-11-25)
 
 
