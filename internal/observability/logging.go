@@ -62,7 +62,7 @@ func ConfigureLogging(config *conf.LoggingConfig) error {
 
 		if config.Level != "" {
 			level, errParse := logrus.ParseLevel(config.Level)
-			if err != nil {
+			if errParse != nil {
 				err = errParse
 				return
 			}
