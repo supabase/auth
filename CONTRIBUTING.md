@@ -27,7 +27,7 @@ For these reasons, we ask you to discuss and agree on the change with the team b
 
 ## Changes we do not accept
 
-- New OAuth or SMS providers. We plan to support these through a generic provider and hooks instead.
+- New OAuth, OIDC, SMS, or email providers. Use a [custom OAuth/OIDC provider](https://supabase.com/docs/guides/auth/custom-oauth-providers) or the [Send SMS](https://supabase.com/docs/guides/auth/auth-hooks/send-sms-hook) and [Send Email](https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook) hooks instead.
 
 ## Pull requests
 
