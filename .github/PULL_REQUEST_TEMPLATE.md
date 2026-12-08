@@ -11,23 +11,23 @@ Bug fix, feature, docs update, ...
 
 ## What is the current behavior?
 
-Please link any relevant issues here.
+Describe the behavior before this change.
 
 ## What is the new behavior?
 
-Feel free to include screenshots if it includes visual changes.
+Describe the behavior after this change.
 
 ## How this change was tested
 
-How did you test the change? How can a reviewer confirm it?
+How did you test the change? How can a reviewer confirm it? Include command output, logs, or screenshots that show the result.
 
 ## Additional context
 
-Add any other context or screenshots if needed, and disclose AI usage.
+Add any other context if needed, and disclose AI usage.
 
 ## Linked issue
 
-Closes #123
+Closes #
 
 ## Checklist
 
