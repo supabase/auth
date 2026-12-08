@@ -22,6 +22,7 @@ Feel free to include screenshots if it includes visual changes.
 How did you test the change? How can a reviewer confirm it?
 
 ## Additional context
+
 Add any other context or screenshots if needed, and disclose AI usage.
 
 ## Linked issue
