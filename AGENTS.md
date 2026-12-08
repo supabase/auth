@@ -23,4 +23,4 @@
 - The title follows [Conventional Commits](https://www.conventionalcommits.org). CI accepts only these types: `feat`, `fix`, `docs`, `chore`, `ci`, `revert`. CI rejects a breaking change marker (`!`). Use a scope only with `chore`.
 - Fill in each section of the pull request template, including "AI usage".
 - Do not write the pull request description, issue text, or review replies for the user. The AI policy requires that a human writes them. You can proofread text that the user wrote.
-- This repository is public. Keep internal information out of code, comments, commits, and pull requests: customer data, production metrics, and links to private repositories or internal tools.
+- This repository is public. Keep internal information out of code, comments, commits, and pull requests: production metrics, customer data, and private repository paths. Keep internal context in Linear.
