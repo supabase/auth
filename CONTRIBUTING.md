@@ -55,7 +55,7 @@ The Auth team reviews and merges pull requests. We try to respond quickly, but w
 
 ## Security issues
 
-Do not open a public issue or pull request for a security vulnerability. Report it through [GitHub Security Advisories](https://github.com/supabase/auth/security/advisories/new).
+Do not open a public issue or pull request for a security vulnerability. Follow [SECURITY.md](SECURITY.md) to report it.
 
 ## Development
 
