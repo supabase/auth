@@ -1,7 +1,5 @@
 # Agent instructions
 
-Entry point for AI agents that work in this repository. The linked documents are the source of truth. If this file and a linked document disagree, follow the document.
-
 ## Read first
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): which changes we accept, and the workflow for issues, discussions, and pull requests.
