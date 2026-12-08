@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/hooks/hookserrors"
+	"github.com/supabase/auth/internal/observability"
 	"github.com/supabase/auth/internal/storage"
 )
 
@@ -93,9 +95,12 @@ func (o *Dispatcher) runPostgresHook(
 		}
 
 		q2 := fmt.Sprintf("select %s(?);", hookConfig.HookName)
+		// Client-side timing: without a TX this includes pool wait, unlike statement_timeout.
+		start := time.Now()
 		if terr := tx.RawQuery(q2, request).First(&response); terr != nil {
 			return terr
 		}
+		o.warnIfOverTimeout(ctx, tx, hookConfig, time.Since(start))
 
 		// reset the timeout
 		const q3 = "set local statement_timeout TO default;"
@@ -117,4 +122,30 @@ func (o *Dispatcher) runPostgresHook(
 		return nil, err
 	}
 	return response, nil
+}
+
+// warnIfOverTimeout logs hook runs that succeeded only because statement_timeout
+// was not enforced (non-transactional connections). See PR #2853.
+//
+// TODO: remove once hook timeouts are enforced on all connections (PR #2853).
+func (o *Dispatcher) warnIfOverTimeout(
+	ctx context.Context,
+	tx *storage.Connection,
+	hookConfig conf.ExtensibilityPointConfiguration,
+	duration time.Duration,
+) {
+	// Transactional runs already enforce statement_timeout.
+	if tx.TX != nil {
+		return
+	}
+	timeout := time.Duration(o.hookTimeoutMS) * time.Millisecond
+	if duration <= timeout {
+		return
+	}
+	observability.GetLogEntryFromContext(ctx).Entry.WithFields(logrus.Fields{
+		"component":   "auth_hook",
+		"hook":        hookConfig.URI,
+		"duration_ms": duration.Milliseconds(),
+		"timeout_ms":  o.hookTimeoutMS,
+	}).Warnf("Postgres hook exceeded its %s timeout; in a future release this hook run will fail (see https://github.com/supabase/auth/pull/2853)", timeout)
 }
