@@ -21,9 +21,19 @@ Describe the behavior after this change.
 
 How did you test the change? How can a reviewer confirm it? Include command output, logs, or screenshots that show the result.
 
+## AI usage
+
+If you used AI tools, tell us:
+
+- which tools you used
+- what each tool did (drafted code, refactor, tests, docs, investigation, etc.)
+- what you personally verified, and how
+
+If you did not use AI tools, write "None".
+
 ## Additional context
 
-Add any other context if needed, and disclose AI usage.
+Add any other context if needed.
 
 ## Linked issue
 
@@ -35,4 +45,4 @@ Closes #
 - [ ] The title follows [Conventional Commits](https://www.conventionalcommits.org), for example `fix(saml): ...`.
 - [ ] Tests are added or updated.
 - [ ] I read every line of the change and can explain it.
-- [ ] If I used AI tools, I listed them above. See [AI_POLICY.md](../blob/master/AI_POLICY.md).
+- [ ] If I used AI tools, I completed the AI usage section above. See [AI_POLICY.md](../blob/master/AI_POLICY.md).
