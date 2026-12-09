@@ -11,6 +11,7 @@ import (
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/metering"
 	"github.com/supabase/auth/internal/models"
+	"github.com/supabase/auth/internal/observability"
 	"github.com/supabase/auth/internal/storage"
 	"github.com/supabase/auth/internal/utilities"
 )
@@ -144,6 +145,8 @@ func (a *API) PasskeyAuthenticationVerify(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeWebAuthnVerificationFailed, "Credential verification failed").WithInternalError(err)
 	}
+
+	logCrossOriginWebAuthnCeremony(observability.GetLogEntry(r).Entry, "passkey_authentication", parsedResponse.Response.CollectedClientData)
 
 	// Look up the authenticated user from the validated assertion's userHandle
 	userID, err := uuid.FromString(string(webauthnUser.WebAuthnID()))
