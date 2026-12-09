@@ -37,7 +37,7 @@ func (a *API) getPasskeyWebAuthn() (*webauthn.WebAuthn, error) {
 			UserVerification: protocol.VerificationPreferred,
 		},
 		// No extensions are requested, so any extension output a client returns is unsolicited.
-		// TODO(fm): this was the library's previous default, we can tighten this.
+		// NOTE(fm): this was the library's previous default.
 		ExtensionsUnsolicitedOutputPolicy: protocol.UnsolicitedOutputPolicyIgnore,
 	})
 }

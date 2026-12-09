@@ -91,7 +91,7 @@ func (a *API) getWebAuthnMFA() (*webauthn.WebAuthn, error) {
 		RPID:          rpConfig.RPID,
 		RPOrigins:     rpConfig.RPOrigins,
 		// No extensions are requested, so any extension output a client returns is unsolicited.
-		// TODO(fm): this was the library's previous default, we can tighten this.
+		// NOTE(fm): this was the library's previous default.
 		ExtensionsUnsolicitedOutputPolicy: wbnprotocol.UnsolicitedOutputPolicyIgnore,
 	})
 }
