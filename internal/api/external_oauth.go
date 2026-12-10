@@ -98,7 +98,7 @@ func (a *API) oAuthCallback(ctx context.Context, r *http.Request, providerType s
 			return nil, apierrors.NewBadRequestError(apierrors.ErrorCodeOAuthInvalidState, "OAuth provider mismatch")
 		}
 
-		if oauthClientState.IsExpired() {
+		if oauthClientState.IsExpired(a.config.External.FlowStateExpiryDuration) {
 			return nil, apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeOAuthClientStateExpired, "OAuth state expired")
 		}
 	}
