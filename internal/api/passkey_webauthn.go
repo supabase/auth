@@ -3,9 +3,28 @@ package api
 import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/sirupsen/logrus"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/models"
 )
+
+// logCrossOriginWebAuthnCeremony logs a verified WebAuthn ceremony that was called from an
+// iframe on a different origin from the top page.
+//
+// TODO(fm): remove once go-webauthn is upgraded to v0.18, which rejects these ceremonies.
+func logCrossOriginWebAuthnCeremony(log logrus.FieldLogger, ceremony string, clientData protocol.CollectedClientData) {
+	// go-webauthn v0.18 also rejects a topOrigin that is sent without crossOrigin.
+	if !clientData.CrossOrigin && clientData.TopOrigin == "" {
+		return
+	}
+
+	log.WithFields(logrus.Fields{
+		"webauthn_ceremony":     ceremony,
+		"webauthn_origin":       clientData.Origin,
+		"webauthn_top_origin":   clientData.TopOrigin,
+		"webauthn_cross_origin": clientData.CrossOrigin,
+	}).Warn("WebAuthn ceremony from a cross-origin iframe was accepted, a future release will reject it")
+}
 
 // requirePasskeyManagementAAL enforces an AAL2 session for passkey credential
 // management (registration and deletion) when the user has a verified MFA
