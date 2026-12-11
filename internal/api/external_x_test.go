@@ -5,6 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"time"
+
+	"github.com/supabase/auth/internal/api/apierrors"
+	"github.com/supabase/auth/internal/models"
 )
 
 const (
@@ -184,4 +188,79 @@ func (ts *ExternalTestSuite) TestInviteTokenExternalXErrorWhenEmailDoesntMatch()
 	u := performAuthorization(ts, "x", code, "invite_token")
 
 	assertAuthorizationFailure(ts, u, "Invited email does not match emails from external provider", "invalid_request", "")
+}
+
+func (ts *ExternalTestSuite) TestSignupExternalX_OAuthClientStateExpiry() {
+	defaultExpiry := ts.Config.External.FlowStateExpiryDuration
+	defer func() { ts.Config.External.FlowStateExpiryDuration = defaultExpiry }()
+
+	cases := []struct {
+		desc          string
+		expiry        time.Duration
+		stateAge      time.Duration
+		expectExpired bool
+	}{
+		{
+			desc:          "state within the default flow state expiry",
+			expiry:        5 * time.Minute,
+			stateAge:      4 * time.Minute,
+			expectExpired: false,
+		},
+		{
+			desc:          "state older than the default flow state expiry",
+			expiry:        5 * time.Minute,
+			stateAge:      6 * time.Minute,
+			expectExpired: true,
+		},
+		{
+			desc:          "state within a raised flow state expiry",
+			expiry:        10 * time.Minute,
+			stateAge:      6 * time.Minute,
+			expectExpired: false,
+		},
+	}
+
+	for _, c := range cases {
+		ts.Run(c.desc, func() {
+			models.TruncateAll(ts.API.db)
+			ts.Config.External.FlowStateExpiryDuration = c.expiry
+
+			tokenCount, userCount := 0, 0
+			code := "authcode"
+			server := XTestSignupSetup(ts, &tokenCount, &userCount, code, xUser)
+			defer server.Close()
+
+			w := performAuthorizationRequest(ts, "x", "")
+			ts.Require().Equal(http.StatusFound, w.Code)
+			u, err := url.Parse(w.Header().Get("Location"))
+			ts.Require().NoError(err)
+			state := u.Query().Get("state")
+
+			ts.Require().NoError(ts.API.db.RawQuery(
+				"UPDATE "+models.OAuthClientState{}.TableName()+" SET created_at = ?",
+				time.Now().Add(-c.stateAge),
+			).Exec())
+
+			testURL, err := url.Parse("http://localhost/callback")
+			ts.Require().NoError(err)
+			v := testURL.Query()
+			v.Set("code", code)
+			v.Set("state", state)
+			testURL.RawQuery = v.Encode()
+			req := httptest.NewRequest(http.MethodGet, testURL.String(), nil)
+			w = httptest.NewRecorder()
+			ts.API.handler.ServeHTTP(w, req)
+			ts.Require().Equal(http.StatusFound, w.Code)
+			u, err = url.Parse(w.Header().Get("Location"))
+			ts.Require().NoError(err)
+
+			if c.expectExpired {
+				ts.Require().Equal("OAuth state expired", u.Query().Get("error_description"))
+				ts.Require().Equal(string(apierrors.ErrorCodeOAuthClientStateExpired), u.Query().Get("error_code"))
+				ts.Equal(0, tokenCount)
+			} else {
+				assertAuthorizationSuccess(ts, u, tokenCount, userCount, "x@example.com", "X Test", "xTestId", "https://pbs.twimg.com/profile_images/test.jpg")
+			}
+		})
+	}
 }
