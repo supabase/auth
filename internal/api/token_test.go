@@ -388,6 +388,48 @@ func (ts *TokenTestSuite) TestTokenPKCEGrantFailure() {
 	}
 }
 
+func (ts *TokenTestSuite) TestTokenPKCEGrantFlowStateLoadError() {
+	authCode := "flow-state-load-error"
+	codeVerifier := "4a9505b9-0857-42bb-ab3c-098b4d28ddc2"
+	codeChallenge := sha256.Sum256([]byte(codeVerifier))
+	flowState, err := models.NewFlowState(models.FlowStateParams{
+		ProviderType:         "github",
+		AuthenticationMethod: models.OAuth,
+		CodeChallenge:        base64.RawURLEncoding.EncodeToString(codeChallenge[:]),
+		CodeChallengeMethod:  "s256",
+		UserID:               &ts.User.ID,
+	})
+	require.NoError(ts.T(), err)
+	flowState.AuthCode = &authCode
+	require.NoError(ts.T(), ts.API.db.Create(flowState))
+
+	// A NULL in a column that the model scans into a string makes the lookup
+	// fail with an error other than "not found".
+	require.NoError(ts.T(), ts.API.db.RawQuery(
+		"update "+flowState.TableName()+" set provider_access_token = null where id = ?",
+		flowState.ID,
+	).Exec())
+
+	var buffer bytes.Buffer
+	require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{
+		"code_verifier": codeVerifier,
+		"auth_code":     authCode,
+	}))
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/token?grant_type=pkce", &buffer)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	// Call the grant handler directly, because the recoverer middleware would
+	// turn a panic into a 500 as well.
+	var grantErr error
+	require.NotPanics(ts.T(), func() {
+		grantErr = ts.API.PKCE(req.Context(), w, req)
+	})
+	var httpErr *apierrors.HTTPError
+	require.ErrorAs(ts.T(), grantErr, &httpErr)
+	assert.Equal(ts.T(), http.StatusInternalServerError, httpErr.HTTPStatus)
+}
+
 func (ts *TokenTestSuite) TestTokenRefreshTokenGrantFailure() {
 	_ = ts.createBannedUser()
 
