@@ -1033,7 +1033,7 @@ func (ts *MFATestSuite) TestVerificationHooks() {
         end; $$ language plpgsql;`,
 			emailSuffix:         "timeout",
 			expectToken:         false,
-			expectedCode:        http.StatusInternalServerError,
+			expectedCode:        http.StatusUnprocessableEntity,
 			cleanupHookFunction: "test_verification_hook_timeout(input jsonb)",
 		},
 	}
