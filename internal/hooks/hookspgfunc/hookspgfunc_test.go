@@ -9,6 +9,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/jackc/pgconn"
 	"github.com/jackc/pgerrcode"
+	"github.com/sirupsen/logrus"
+	logrustest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/e2e"
@@ -272,4 +274,105 @@ func TestDispatch(t *testing.T) {
 			require.Equal(t, tc.exp, res)
 		})
 	}
+}
+
+func TestDispatchWarnsWhenHookExceedsTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*10)
+	defer cancel()
+
+	globalCfg := e2e.Must(e2e.Config())
+	db := e2e.Must(e2e.Conn(globalCfg))
+
+	t.Run("slow hook on non-transactional conn logs warning", func(t *testing.T) {
+		hook := logrustest.NewGlobal()
+		defer hook.Reset()
+
+		err := db.RawQuery(`
+			create or replace function v0pgfunc_test_slow_warn(input jsonb)
+			returns json as $$
+			begin
+				PERFORM pg_sleep(0.2);
+				return input;
+			end; $$ language plpgsql;`).Exec()
+		require.NoError(t, err)
+
+		dr := New(db, WithTimeout(time.Millisecond*50))
+		cfg := conf.ExtensibilityPointConfiguration{
+			URI:      `pg-functions://postgres/auth/v0pgfunc_test_slow_warn`,
+			HookName: `"auth"."v0pgfunc_test_slow_warn"`,
+		}
+		req := M{"user": M{"ID": "16e3c032-a7ea-4388-b880-756c0d02202c"}}
+		res := M{}
+
+		// db has TX == nil, so `set local statement_timeout` is not enforced
+		err = dr.Dispatch(ctx, &cfg, db, req, &res)
+		require.NoError(t, err)
+		require.Equal(t, req, res)
+
+		var warnings []*logrus.Entry
+		for _, e := range hook.AllEntries() {
+			if e.Level == logrus.WarnLevel {
+				warnings = append(warnings, e)
+			}
+		}
+		require.Len(t, warnings, 1)
+		w := warnings[0]
+		require.Equal(t,
+			"Postgres hook exceeded its 50ms timeout; in a future release this hook run will fail (see https://github.com/supabase/auth/pull/2853)",
+			w.Message)
+		require.Equal(t, `pg-functions://postgres/auth/v0pgfunc_test_slow_warn`, w.Data["hook"])
+		require.Equal(t, 50, w.Data["timeout_ms"])
+		require.GreaterOrEqual(t, w.Data["duration_ms"], int64(200))
+	})
+
+	t.Run("fast hook logs no warning", func(t *testing.T) {
+		hook := logrustest.NewGlobal()
+		defer hook.Reset()
+
+		err := db.RawQuery(`
+			create or replace function v0pgfunc_test_fast_no_warn(input jsonb)
+			returns json as $$
+			begin
+				return input;
+			end; $$ language plpgsql;`).Exec()
+		require.NoError(t, err)
+
+		dr := New(db, WithTimeout(time.Second*2))
+		cfg := conf.ExtensibilityPointConfiguration{
+			URI:      `pg-functions://postgres/auth/v0pgfunc_test_fast_no_warn`,
+			HookName: `"auth"."v0pgfunc_test_fast_no_warn"`,
+		}
+		req := M{"user": M{"ID": "16e3c032-a7ea-4388-b880-756c0d02202c"}}
+		res := M{}
+
+		err = dr.Dispatch(ctx, &cfg, db, req, &res)
+		require.NoError(t, err)
+		require.Equal(t, req, res)
+
+		for _, e := range hook.AllEntries() {
+			require.NotEqual(t, logrus.WarnLevel, e.Level, "unexpected warning: %s", e.Message)
+		}
+	})
+	t.Run("transactional conn logs no warning", func(t *testing.T) {
+		hook := logrustest.NewGlobal()
+		defer hook.Reset()
+
+		dr := New(db, WithTimeout(time.Millisecond*50))
+		cfg := conf.ExtensibilityPointConfiguration{
+			URI:      `pg-functions://postgres/auth/v0pgfunc_test_tx_no_warn`,
+			HookName: `"auth"."v0pgfunc_test_tx_no_warn"`,
+		}
+
+		err := db.Transaction(func(tx *storage.Connection) error {
+			dr.warnIfOverTimeout(ctx, tx, cfg, time.Second*10)
+			return nil
+		})
+		require.NoError(t, err)
+		require.Empty(t, hook.AllEntries())
+
+		// same duration on a non-transactional conn does warn
+		dr.warnIfOverTimeout(ctx, db, cfg, time.Second*10)
+		require.Len(t, hook.AllEntries(), 1)
+		require.Equal(t, logrus.WarnLevel, hook.LastEntry().Level)
+	})
 }
