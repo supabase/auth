@@ -173,6 +173,139 @@ func TestValidateExtensibilityPointURI(t *testing.T) {
 	}
 }
 
+func TestValidateExtensibilityPointURIs(t *testing.T) {
+	cases := []struct {
+		desc string
+		ep   ExtensibilityPointConfiguration
+		err  string
+	}{
+		{
+			desc: "Postgres functions",
+			ep: ExtensibilityPointConfiguration{URIs: []string{
+				"pg-functions://postgres/a/check_sso",
+				"pg-functions://postgres/b/claims",
+			}},
+		},
+		{
+			desc: "URI and URIs together",
+			ep: ExtensibilityPointConfiguration{
+				URI:  "pg-functions://postgres/a/check_sso",
+				URIs: []string{"pg-functions://postgres/b/claims"},
+			},
+			err: "set either uri or uris, not both",
+		},
+		{
+			desc: "HTTPS URI in URIs",
+			ep: ExtensibilityPointConfiguration{URIs: []string{
+				"pg-functions://postgres/a/check_sso",
+				"https://example.com/hook",
+			}},
+			err: "uris only supports postgres hooks",
+		},
+		{
+			desc: "Empty URI in URIs",
+			ep: ExtensibilityPointConfiguration{URIs: []string{
+				"pg-functions://postgres/a/check_sso",
+				"",
+			}},
+			err: "uris only supports postgres hooks",
+		},
+		{
+			desc: "Invalid function name in URIs",
+			ep: ExtensibilityPointConfiguration{URIs: []string{
+				"pg-functions://postgres/a/123claims",
+			}},
+			err: "invalid table name",
+		},
+		{
+			desc: "Insufficient path parts in URIs",
+			ep: ExtensibilityPointConfiguration{URIs: []string{
+				"pg-functions://postgres/a",
+			}},
+			err: "URI path does not contain enough parts",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			err := tc.ep.ValidateExtensibilityPoint()
+			if tc.err == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.err)
+		})
+	}
+}
+
+func TestHookConfigurationURIsOnlyForCustomAccessToken(t *testing.T) {
+	uris := []string{"pg-functions://postgres/a/b"}
+
+	ok := &HookConfiguration{
+		CustomAccessToken: ExtensibilityPointConfiguration{URIs: uris},
+	}
+	require.NoError(t, ok.Validate())
+
+	for _, hc := range []*HookConfiguration{
+		{MFAVerificationAttempt: ExtensibilityPointConfiguration{URIs: uris}},
+		{PasswordVerificationAttempt: ExtensibilityPointConfiguration{URIs: uris}},
+		{SendSMS: ExtensibilityPointConfiguration{URIs: uris}},
+		{SendEmail: ExtensibilityPointConfiguration{URIs: uris}},
+		{BeforeUserCreated: ExtensibilityPointConfiguration{URIs: uris}},
+		{AfterUserCreated: ExtensibilityPointConfiguration{URIs: uris}},
+	} {
+		err := hc.Validate()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "only supported for the custom access token hook")
+	}
+}
+
+func TestExtensibilityPointPoints(t *testing.T) {
+	{
+		ep := ExtensibilityPointConfiguration{
+			URI:      "pg-functions://postgres/auth/single",
+			Enabled:  true,
+			HookName: `"auth"."single"`,
+		}
+		points, err := ep.Points()
+		require.NoError(t, err)
+		require.Equal(t, []ExtensibilityPointConfiguration{ep}, points)
+	}
+
+	{
+		ep := ExtensibilityPointConfiguration{
+			Enabled: true,
+			URIs: []string{
+				"pg-functions://postgres/a/check_sso",
+				"pg-functions://postgres/b/claims",
+			},
+		}
+		points, err := ep.Points()
+		require.NoError(t, err)
+		require.Equal(t, []ExtensibilityPointConfiguration{
+			{
+				URI:      "pg-functions://postgres/a/check_sso",
+				Enabled:  true,
+				HookName: `"a"."check_sso"`,
+			},
+			{
+				URI:      "pg-functions://postgres/b/claims",
+				Enabled:  true,
+				HookName: `"b"."claims"`,
+			},
+		}, points)
+	}
+
+	{
+		ep := ExtensibilityPointConfiguration{
+			URIs: []string{"pg-functions://postgres/a"},
+		}
+		_, err := ep.Points()
+		require.Error(t, err)
+	}
+}
+
 func TestValidateExtensibilityPointSecrets(t *testing.T) {
 	validHTTPSURI := "https://asdfgggqqwwerty.website.co/functions/v1/custom-sms-sender"
 	cases := []struct {
