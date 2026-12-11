@@ -436,7 +436,7 @@ func TestHooks(t *testing.T) {
 			},
 			req:    &CustomAccessTokenInput{},
 			res:    &CustomAccessTokenOutput{},
-			errStr: "500: Error running hook URI",
+			errStr: "500: Error running hook: customize-access-token",
 		},
 		{
 			desc: "fail - send_sms -run hook failure",
@@ -450,7 +450,7 @@ func TestHooks(t *testing.T) {
 			},
 			req:    &SendSMSInput{},
 			res:    &SendSMSOutput{},
-			errStr: "500: Error running hook URI",
+			errStr: "500: Error running hook: send-sms",
 		},
 		{
 			desc: "fail - send_email - run hook failure",
@@ -464,7 +464,7 @@ func TestHooks(t *testing.T) {
 			},
 			req:    &SendEmailInput{},
 			res:    &SendEmailOutput{},
-			errStr: "500: Error running hook URI",
+			errStr: "500: Error running hook: send-email",
 		},
 		{
 			desc: "fail - mfa_verification_attempt - run hook failure",
@@ -478,7 +478,7 @@ func TestHooks(t *testing.T) {
 			},
 			req:    &MFAVerificationAttemptInput{},
 			res:    &MFAVerificationAttemptOutput{},
-			errStr: "500: Error running hook URI",
+			errStr: "500: Error running hook: mfa-verification",
 		},
 		{
 			desc: "fail - password_verification_attempt - run hook failure",
@@ -492,7 +492,7 @@ func TestHooks(t *testing.T) {
 			},
 			req:    &PasswordVerificationAttemptInput{},
 			res:    &PasswordVerificationAttemptOutput{},
-			errStr: "500: Error running hook URI",
+			errStr: "500: Error running hook: password-verification",
 		},
 	}
 
