@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.199.1](https://github.com/supabase/auth/compare/v2.199.0...v2.199.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* bump go to 1.27.5 and x/net, etree, goxmldsig, go-jose to patch vulns ([#3009](https://github.com/supabase/auth/issues/3009)) ([3272cc4](https://github.com/supabase/auth/commit/3272cc4d3e9abbacc11c7699ecaa76ca0015119f))
+* **mfa:** prevent lockout removing last factor after recovery sign-in ([#2976](https://github.com/supabase/auth/issues/2976)) ([de07a71](https://github.com/supabase/auth/commit/de07a71a7245e11076c5cc385afd6cd55b71ef76))
+* report the chi route in http.server.request.duration metrics ([#2988](https://github.com/supabase/auth/issues/2988)) ([adc88bd](https://github.com/supabase/auth/commit/adc88bda133ed3dbc4fc38b42a5e0901f12a98ed))
+* use flow state expiry for OAuth client state ([#3008](https://github.com/supabase/auth/issues/3008)) ([649ab6a](https://github.com/supabase/auth/commit/649ab6a69fb0047b280379b107b275457aef7fdd))
+
 ## [2.199.0](https://github.com/supabase/auth/compare/v2.198.0...v2.199.0) (2026-11-25)
 
 
