@@ -84,7 +84,11 @@ func (a *API) PasskeyRegistrationOptions(w http.ResponseWriter, r *http.Request)
 	}
 
 	webAuthnUser := newWebAuthnUser(user, existingCreds)
-	options, webAuthnSessionData, err := webAuthn.BeginRegistration(webAuthnUser, webauthn.WithExclusions(excludeList))
+	options, webAuthnSessionData, err := webAuthn.BeginRegistration(
+		webAuthnUser,
+		webauthn.WithExclusions(excludeList),
+		webauthn.WithCredentialParameters(passkeyCredentialParameters()),
+	)
 	if err != nil {
 		return apierrors.NewInternalServerError("Failed to generate WebAuthn registration options").WithInternalError(err)
 	}
