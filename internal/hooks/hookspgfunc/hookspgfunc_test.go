@@ -3,6 +3,7 @@ package hookspgfunc
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgconn"
 	"github.com/jackc/pgerrcode"
 	"github.com/stretchr/testify/require"
+	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/e2e"
 	"github.com/supabase/auth/internal/storage"
@@ -36,6 +38,9 @@ func TestDispatch(t *testing.T) {
 		err     error
 		errStr  string
 		errCode string
+		// apiCode is the expected error code of an *apierrors.HTTPError
+		// that wraps the Postgres error.
+		apiCode apierrors.ErrorCode
 	}
 
 	cases := []testCase{
@@ -113,8 +118,9 @@ func TestDispatch(t *testing.T) {
 					PERFORM pg_sleep(0.05);
 					return input;
 				end; $$ language plpgsql;`,
-			errStr:  `ERROR: canceling statement due to statement timeout`,
+			errStr:  `Failed to run hook within maximum time of 40 milliseconds`,
 			errCode: pgerrcode.QueryCanceled,
+			apiCode: apierrors.ErrorCodeHookTimeout,
 		},
 
 		{
@@ -259,6 +265,14 @@ func TestDispatch(t *testing.T) {
 				require.Error(t, err)
 				if tc.errStr != "" {
 					require.Contains(t, err.Error(), tc.errStr)
+				}
+				if tc.apiCode != "" {
+					var httpErr *apierrors.HTTPError
+					require.True(t, errors.As(err, &httpErr),
+						"expected an *apierrors.HTTPError, got %T: %v", err, err)
+					require.Equal(t, http.StatusUnprocessableEntity, httpErr.HTTPStatus)
+					require.Equal(t, string(tc.apiCode), httpErr.ErrorCode)
+					err = httpErr.InternalError
 				}
 				if tc.errCode != "" {
 					var pgErr *pgconn.PgError

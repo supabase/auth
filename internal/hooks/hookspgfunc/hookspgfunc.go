@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgconn"
+	"github.com/jackc/pgerrcode"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/hooks/hookserrors"
@@ -106,15 +108,28 @@ func (o *Dispatcher) runPostgresHook(
 	}
 	if tx != nil {
 		if err := invokeHookFunc(tx); err != nil {
-			return nil, err
+			return nil, o.checkTimeout(err)
 		}
 	} else {
 		if err := db.Transaction(invokeHookFunc); err != nil {
-			return nil, err
+			return nil, o.checkTimeout(err)
 		}
 	}
 	if err := hookserrors.Check(response); err != nil {
 		return nil, err
 	}
 	return response, nil
+}
+
+// checkTimeout returns a hook_timeout error when the hook was canceled by the
+// statement timeout set above, the same error code the HTTP hook uses.
+func (o *Dispatcher) checkTimeout(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.QueryCanceled {
+		return apierrors.NewUnprocessableEntityError(
+			apierrors.ErrorCodeHookTimeout,
+			"Failed to run hook within maximum time of %d milliseconds",
+			o.hookTimeoutMS).WithInternalError(err)
+	}
+	return err
 }
