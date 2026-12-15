@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -19,6 +22,7 @@ import (
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/models"
 	"github.com/supabase/auth/internal/storage"
+	"github.com/supabase/auth/internal/tokens"
 )
 
 type AuthTestSuite struct {
@@ -577,5 +581,137 @@ func TestOAuthClientTokenRouteAccess(t *testing.T) {
 			w := get(c.path, c.token)
 			require.Equal(t, http.StatusOK, w.Code, "%s: %s", c.path, w.Body.String())
 		}
+	})
+}
+
+// TestOAuthClientTokenWithoutSession checks that tokens naming an OAuth client
+// must reference a session, while first-party tokens without one are accepted.
+func TestOAuthClientTokenWithoutSession(t *testing.T) {
+	// ID tokens need an asymmetric signing key; HS256 is kept for the other tokens.
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	privKey, err := jwk.FromRaw(ecKey)
+	require.NoError(t, err)
+	require.NoError(t, privKey.Set(jwk.KeyIDKey, uuid.Must(uuid.NewV4()).String()))
+	require.NoError(t, privKey.Set(jwk.AlgorithmKey, "ES256"))
+	require.NoError(t, privKey.Set(jwk.KeyOpsKey, jwk.KeyOperationList{jwk.KeyOpSign, jwk.KeyOpVerify}))
+	pubKey, err := privKey.PublicKey()
+	require.NoError(t, err)
+
+	api, config, err := setupAPIForTestWithCallback(func(config *conf.GlobalConfiguration, _ *storage.Connection) {
+		if config != nil {
+			config.OAuthServer.Enabled = true
+			config.JWT.Keys = conf.JwtKeysDecoder{privKey.KeyID(): conf.JwkInfo{
+				PublicKey:  pubKey,
+				PrivateKey: privKey,
+			}}
+			config.JWT.ValidMethods = nil
+			require.NoError(t, config.ApplyDefaults())
+			config.JWT.ValidMethods = append(config.JWT.ValidMethods, jwt.SigningMethodHS256.Name)
+		}
+	})
+	require.NoError(t, err)
+	defer api.db.Close()
+
+	require.NoError(t, models.TruncateAll(api.db))
+
+	newUser := func(email string) *models.User {
+		u, err := models.NewUser("", email, "password", config.JWT.Aud, nil)
+		require.NoError(t, err)
+		require.NoError(t, api.db.Create(u))
+		return u
+	}
+
+	client := &models.OAuthServerClient{
+		ID:               uuid.Must(uuid.NewV4()),
+		RegistrationType: "dynamic",
+		ClientType:       models.OAuthServerClientTypePublic,
+		RedirectURIs:     "https://example.com/callback",
+		GrantTypes:       "authorization_code,refresh_token",
+	}
+	require.NoError(t, models.CreateOAuthServerClient(api.db, client))
+
+	sign := func(claims jwt.Claims) string {
+		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(config.JWT.Secret))
+		require.NoError(t, err)
+		return token
+	}
+
+	do := func(method, path, token, body string) *httptest.ResponseRecorder {
+		var reqBody io.Reader
+		if body != "" {
+			reqBody = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, "http://localhost"+path, reqBody)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		api.handler.ServeHTTP(w, req)
+		return w
+	}
+
+	t.Run("OAuth client token without session rejected", func(t *testing.T) {
+		u := newUser("oauth-no-session@example.com")
+
+		idToken, err := api.tokenService.GenerateIDToken(context.Background(), tokens.GenerateIDTokenParams{
+			User:     u,
+			ClientID: client.ID,
+			Scopes:   []string{"openid"},
+		})
+		require.NoError(t, err)
+
+		sessionlessOAuthToken := sign(&AccessTokenClaims{
+			RegisteredClaims: jwt.RegisteredClaims{
+				Subject:   u.ID.String(),
+				Audience:  jwt.ClaimStrings{config.JWT.Aud},
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+			},
+			Role:     "authenticated",
+			ClientID: client.ID.String(),
+		})
+
+		before, err := models.FindUserByID(api.db, u.ID)
+		require.NoError(t, err)
+
+		for name, token := range map[string]string{"ID token": idToken, "sessionless OAuth token": sessionlessOAuthToken} {
+			for _, c := range []struct{ method, path, body string }{
+				{http.MethodPut, "/user", `{"password":"new-password"}`},
+				{http.MethodGet, "/user", ""},
+				{http.MethodGet, "/oauth/userinfo", ""},
+				{http.MethodGet, "/user/oauth/grants", ""},
+				{http.MethodPost, "/factors", `{"factor_type":"totp"}`},
+				{http.MethodPost, "/logout", ""},
+			} {
+				w := do(c.method, c.path, token, c.body)
+				require.Equal(t, http.StatusForbidden, w.Code, "%s %s %s: %s", name, c.method, c.path, w.Body.String())
+				require.Contains(t, w.Body.String(), "OAuth client tokens must reference a session", "%s %s %s", name, c.method, c.path)
+			}
+		}
+
+		after, err := models.FindUserByID(api.db, u.ID)
+		require.NoError(t, err)
+		require.Equal(t, before.EncryptedPassword, after.EncryptedPassword)
+	})
+
+	t.Run("First-party token without session allowed", func(t *testing.T) {
+		// Separate user: logout without a session signs out all sessions.
+		u := newUser("first-party-no-session@example.com")
+
+		token := sign(&AccessTokenClaims{
+			RegisteredClaims: jwt.RegisteredClaims{
+				Subject:   u.ID.String(),
+				Audience:  jwt.ClaimStrings{config.JWT.Aud},
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+			},
+			Role: "authenticated",
+		})
+
+		w := do(http.MethodGet, "/user", token, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		w = do(http.MethodPost, "/logout", token, "")
+		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	})
 }
