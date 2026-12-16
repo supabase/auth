@@ -55,6 +55,11 @@ func (a *API) authenticateBearerToken(r *http.Request) (context.Context, error) 
 		return ctx, err
 	}
 
+	// Tokens that name an OAuth client must reference a session.
+	if claims := getClaims(ctx); claims.ClientID != "" && getSession(ctx) == nil {
+		return ctx, apierrors.NewForbiddenError(apierrors.ErrorCodeBadJWT, "invalid JWT: OAuth client tokens must reference a session")
+	}
+
 	// Reject banned users who still hold an access token issued before the ban
 	if user := getUser(ctx); user != nil && user.IsBanned() {
 		return ctx, apierrors.NewForbiddenError(apierrors.ErrorCodeUserBanned, "User is banned")
