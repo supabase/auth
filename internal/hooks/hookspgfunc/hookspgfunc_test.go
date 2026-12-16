@@ -318,7 +318,7 @@ func TestDispatchWarnsWhenHookExceedsTimeout(t *testing.T) {
 		require.Len(t, warnings, 1)
 		w := warnings[0]
 		require.Equal(t,
-			"Postgres hook exceeded its 50ms timeout; in a future release this hook run will fail (see https://github.com/supabase/auth/pull/2853)",
+			"Postgres hook exceeded its 50ms timeout; in a future release this hook run will fail (see https://github.com/orgs/supabase/discussions/55352)",
 			w.Message)
 		require.Equal(t, `pg-functions://postgres/auth/v0pgfunc_test_slow_warn`, w.Data["hook"])
 		require.Equal(t, 50, w.Data["timeout_ms"])

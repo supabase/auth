@@ -147,5 +147,5 @@ func (o *Dispatcher) warnIfOverTimeout(
 		"hook":        hookConfig.URI,
 		"duration_ms": duration.Milliseconds(),
 		"timeout_ms":  o.hookTimeoutMS,
-	}).Warnf("Postgres hook exceeded its %s timeout; in a future release this hook run will fail (see https://github.com/supabase/auth/pull/2853)", timeout)
+	}).Warnf("Postgres hook exceeded its %s timeout; in a future release this hook run will fail (see https://github.com/orgs/supabase/discussions/55352)", timeout)
 }
