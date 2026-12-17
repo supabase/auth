@@ -1184,3 +1184,41 @@ func (ts *AdminTestSuite) TestAdminUserCreateValidationErrors() {
 
 	}
 }
+
+// TestAdminUserCreateDefaultRole checks the role stored on a user created by an
+// admin: the configured default, authenticated when it is empty, and the role
+// given in the request over both.
+func (ts *AdminTestSuite) TestAdminUserCreateDefaultRole() {
+	prev := ts.Config.JWT.DefaultGroupName
+	defer func() { ts.Config.JWT.DefaultGroupName = prev }()
+
+	cases := []struct {
+		desc, groupName, email, requestRole, role string
+	}{
+		{"Unset", "", "unset@example.com", "", "authenticated"},
+		{"Explicit", "custom_role", "explicit@example.com", "", "custom_role"},
+		{"Request role", "", "request@example.com", "request_role", "request_role"},
+	}
+
+	for _, c := range cases {
+		ts.Run(c.desc, func() {
+			ts.Config.JWT.DefaultGroupName = c.groupName
+
+			var buffer bytes.Buffer
+			require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{
+				"email": c.email,
+				"role":  c.requestRole,
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/admin/users", &buffer)
+			req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", ts.token))
+			w := httptest.NewRecorder()
+
+			ts.API.handler.ServeHTTP(w, req)
+			require.Equal(ts.T(), http.StatusOK, w.Code)
+
+			u, err := models.FindUserByEmailAndAudience(ts.API.db, c.email, ts.Config.JWT.Aud)
+			require.NoError(ts.T(), err)
+			assert.Equal(ts.T(), c.role, u.Role)
+		})
+	}
+}
