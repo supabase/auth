@@ -42,10 +42,10 @@ func (ts *WebAuthnCredentialTestSuite) SetupTest() {
 
 func (ts *WebAuthnCredentialTestSuite) createTestCredential(friendlyName string, backupEligible bool) *WebAuthnCredential {
 	cred := &webauthn.Credential{
-		ID:              []byte("test-credential-id-" + friendlyName),
-		PublicKey:       []byte("test-public-key"),
-		AttestationType: "none",
-		Transport:       []protocol.AuthenticatorTransport{protocol.USB, protocol.Internal},
+		ID:                []byte("test-credential-id-" + friendlyName),
+		PublicKey:         []byte("test-public-key"),
+		AttestationFormat: "none",
+		Transport:         []protocol.AuthenticatorTransport{protocol.USB, protocol.Internal},
 		Flags: webauthn.CredentialFlags{
 			BackupEligible: backupEligible,
 			BackupState:    backupEligible,
@@ -149,10 +149,11 @@ func (ts *WebAuthnCredentialTestSuite) TestDelete() {
 
 func (ts *WebAuthnCredentialTestSuite) TestToWebAuthnCredentialRoundTrip() {
 	cred := &webauthn.Credential{
-		ID:              []byte("round-trip-cred"),
-		PublicKey:       []byte("round-trip-pubkey"),
-		AttestationType: "none",
-		Transport:       []protocol.AuthenticatorTransport{protocol.USB},
+		ID:                []byte("round-trip-cred"),
+		PublicKey:         []byte("round-trip-pubkey"),
+		AttestationType:   "basic_surrogate",
+		AttestationFormat: "packed",
+		Transport:         []protocol.AuthenticatorTransport{protocol.USB},
 		Flags: webauthn.CredentialFlags{
 			BackupEligible: true,
 			BackupState:    true,
@@ -170,7 +171,10 @@ func (ts *WebAuthnCredentialTestSuite) TestToWebAuthnCredentialRoundTrip() {
 
 	require.Equal(ts.T(), cred.ID, result.ID)
 	require.Equal(ts.T(), cred.PublicKey, result.PublicKey)
-	require.Equal(ts.T(), cred.AttestationType, result.AttestationType)
+	// The attestation_type column persists the statement format, not the type.
+	require.Equal(ts.T(), "packed", pc.AttestationType)
+	require.Equal(ts.T(), cred.AttestationFormat, result.AttestationFormat)
+	require.Empty(ts.T(), result.AttestationType)
 	require.Equal(ts.T(), cred.Transport, result.Transport)
 	require.Equal(ts.T(), cred.Authenticator.SignCount, result.Authenticator.SignCount)
 	require.Equal(ts.T(), cred.Flags.BackupEligible, result.Flags.BackupEligible)

@@ -71,11 +71,15 @@ func NewWebAuthnCredential(userID uuid.UUID, cred *webauthn.Credential, friendly
 	id := uuid.Must(uuid.NewV4())
 
 	pc := &WebAuthnCredential{
-		ID:              id,
-		UserID:          userID,
-		CredentialID:    cred.ID,
-		PublicKey:       cred.PublicKey,
-		AttestationType: cred.AttestationType,
+		ID:           id,
+		UserID:       userID,
+		CredentialID: cred.ID,
+		PublicKey:    cred.PublicKey,
+		// go-webauthn now separates the attestation statement format from the attestation type.
+		// we maintain backward compatibility by storing the attestation format in the attestation_type field.
+		// TODO(fm): since passkeys don't request any attestation, most/all rows should be "none" which means
+		// we can likely add an attestation_format column without any breaking changes.
+		AttestationType: cred.AttestationFormat,
 		SignCount:       cred.Authenticator.SignCount,
 		Transports:      WebAuthnTransports(cred.Transport),
 		BackupEligible:  cred.Flags.BackupEligible,
@@ -96,10 +100,10 @@ func NewWebAuthnCredential(userID uuid.UUID, cred *webauthn.Credential, friendly
 // ToWebAuthnCredential converts back to the library's Credential type for verification.
 func (pc *WebAuthnCredential) ToWebAuthnCredential() webauthn.Credential {
 	cred := webauthn.Credential{
-		ID:              pc.CredentialID,
-		PublicKey:       pc.PublicKey,
-		AttestationType: pc.AttestationType,
-		Transport:       []protocol.AuthenticatorTransport(pc.Transports),
+		ID:                pc.CredentialID,
+		PublicKey:         pc.PublicKey,
+		AttestationFormat: pc.AttestationType,
+		Transport:         []protocol.AuthenticatorTransport(pc.Transports),
 		Flags: webauthn.CredentialFlags{
 			BackupEligible: pc.BackupEligible,
 			BackupState:    pc.BackedUp,

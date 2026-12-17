@@ -3,23 +3,28 @@ package api
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 )
 
 // virtualAuthenticator simulates a WebAuthn authenticator for testing.
-// It generates real EC P-256 key pairs and constructs valid attestation
-// and assertion responses that pass go-webauthn library verification.
+// It generates real key pairs and constructs valid attestation and
+// assertion responses that pass go-webauthn library verification.
 type virtualAuthenticator struct {
 	rpID   string
 	origin string
+	// algorithms lists the COSE algorithms the authenticator implements.
+	algorithms []webauthncose.COSEAlgorithmIdentifier
 	// stored credentials from createCredential calls, keyed by base64url credential ID
 	credentials map[string]*storedCredential
 }
@@ -27,8 +32,102 @@ type virtualAuthenticator struct {
 // storedCredential holds the private key and metadata for a created credential.
 type storedCredential struct {
 	credentialID []byte
-	privKey      *ecdsa.PrivateKey
+	key          virtualKey
 	userHandle   []byte // the user's WebAuthnID (UUID bytes)
+}
+
+// virtualKey is a credential key pair held by the virtual authenticator.
+type virtualKey interface {
+	// cosePublicKey returns the public key in COSE_Key format (CBOR).
+	cosePublicKey() ([]byte, error)
+	// sign signs the message the way the key's COSE algorithm specifies.
+	sign(message []byte) ([]byte, error)
+}
+
+// newVirtualKey generates a key pair for the given COSE algorithm.
+func newVirtualKey(alg webauthncose.COSEAlgorithmIdentifier) (virtualKey, error) {
+	switch alg {
+	case webauthncose.AlgES256:
+		privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		return &es256Key{privKey: privKey}, nil
+	case webauthncose.AlgMLDSA44:
+		return newMLDSAKey(alg, mldsa.MLDSA44())
+	case webauthncose.AlgMLDSA65:
+		return newMLDSAKey(alg, mldsa.MLDSA65())
+	case webauthncose.AlgMLDSA87:
+		return newMLDSAKey(alg, mldsa.MLDSA87())
+	default:
+		return nil, fmt.Errorf("virtual authenticator does not implement COSE algorithm %d", alg)
+	}
+}
+
+// es256Key is an ECDSA P-256 credential key.
+type es256Key struct {
+	privKey *ecdsa.PrivateKey
+}
+
+func (k *es256Key) cosePublicKey() ([]byte, error) {
+	ecdhKey, err := k.privKey.PublicKey.ECDH()
+	if err != nil {
+		return nil, err
+	}
+	// Bytes() returns the uncompressed point: 0x04 || x (32 bytes) || y (32 bytes)
+	uncompressed := ecdhKey.Bytes()
+	x := uncompressed[1:33]
+	y := uncompressed[33:65]
+
+	// COSE_Key with integer keys:
+	//   1 (kty): 2 (EC2)
+	//   3 (alg): -7 (ES256)
+	//  -1 (crv): 1 (P-256)
+	//  -2 (x):   x coordinate
+	//  -3 (y):   y coordinate
+	return cbor.Marshal(map[int]any{
+		1:  2,
+		3:  -7,
+		-1: 1,
+		-2: x,
+		-3: y,
+	})
+}
+
+func (k *es256Key) sign(message []byte) ([]byte, error) {
+	hash := sha256.Sum256(message)
+	return ecdsa.SignASN1(rand.Reader, k.privKey, hash[:])
+}
+
+// mldsaKey is an ML-DSA (FIPS 204) credential key.
+type mldsaKey struct {
+	alg     webauthncose.COSEAlgorithmIdentifier
+	privKey *mldsa.PrivateKey
+}
+
+func newMLDSAKey(alg webauthncose.COSEAlgorithmIdentifier, params mldsa.Parameters) (*mldsaKey, error) {
+	privKey, err := mldsa.GenerateKey(params)
+	if err != nil {
+		return nil, err
+	}
+	return &mldsaKey{alg: alg, privKey: privKey}, nil
+}
+
+func (k *mldsaKey) cosePublicKey() ([]byte, error) {
+	// COSE_Key with integer keys (RFC 9964):
+	//   1 (kty): 7 (AKP)
+	//   3 (alg): -48 (ML-DSA-44), -49 (ML-DSA-65) or -50 (ML-DSA-87)
+	//  -1 (pub): public key, encoded per FIPS 204
+	return cbor.Marshal(map[int]any{
+		1:  7,
+		3:  int(k.alg),
+		-1: k.privKey.PublicKey().Bytes(),
+	})
+}
+
+func (k *mldsaKey) sign(message []byte) ([]byte, error) {
+	// Pure ML-DSA with an empty context: the message is signed as is, with no pre-hash.
+	return k.privKey.Sign(nil, message, &mldsa.Options{})
 }
 
 // virtualCredentialResponse is the result of creating a credential with the virtual authenticator.
@@ -43,13 +142,35 @@ type virtualAssertionResponse struct {
 	JSON json.RawMessage
 }
 
+// selectAlgorithm returns the first algorithm in the relying party's
+// pubKeyCredParams, which is ordered by preference, that the authenticator implements.
+func (va *virtualAuthenticator) selectAlgorithm(params []protocol.CredentialParameter) (webauthncose.COSEAlgorithmIdentifier, error) {
+	implemented := va.algorithms
+	if len(implemented) == 0 {
+		implemented = []webauthncose.COSEAlgorithmIdentifier{webauthncose.AlgES256}
+	}
+
+	for _, param := range params {
+		if param.Type == protocol.PublicKeyCredentialType && slices.Contains(implemented, param.Algorithm) {
+			return param.Algorithm, nil
+		}
+	}
+
+	return 0, fmt.Errorf("no algorithm in pubKeyCredParams is implemented by the authenticator")
+}
+
 // createCredential builds a valid WebAuthn CredentialCreationResponse for the given
-// registration options. It generates a fresh EC P-256 key pair and uses "none" attestation.
+// registration options. It generates a fresh key pair for the most preferred algorithm
+// the authenticator implements and uses "none" attestation.
 func (va *virtualAuthenticator) createCredential(options *protocol.PublicKeyCredentialCreationOptions) (*virtualCredentialResponse, error) {
 	challenge := options.Challenge
 
-	// Generate a fresh P-256 key pair
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	alg, err := va.selectAlgorithm(options.Parameters)
+	if err != nil {
+		return nil, err
+	}
+
+	key, err := newVirtualKey(alg)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +189,7 @@ func (va *virtualAuthenticator) createCredential(options *protocol.PublicKeyCred
 		return nil, err
 	}
 
-	authData, err := va.buildAuthData(credentialID, privKey)
+	authData, err := va.buildAuthData(credentialID, key)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +242,7 @@ func (va *virtualAuthenticator) createCredential(options *protocol.PublicKeyCred
 	}
 	va.credentials[base64.RawURLEncoding.EncodeToString(credentialID)] = &storedCredential{
 		credentialID: credentialID,
-		privKey:      privKey,
+		key:          key,
 		userHandle:   userHandle,
 	}
 
@@ -165,9 +286,8 @@ func (va *virtualAuthenticator) getAssertion(options *protocol.PublicKeyCredenti
 
 	// Sign: authData || SHA-256(clientDataJSON)
 	clientDataHash := sha256.Sum256(clientDataJSON)
-	signData := append(authData, clientDataHash[:]...)
-	hash := sha256.Sum256(signData)
-	sig, err := ecdsa.SignASN1(rand.Reader, cred.privKey, hash[:])
+	signData := slices.Concat(authData, clientDataHash[:])
+	sig, err := cred.key.sign(signData)
 	if err != nil {
 		return nil, err
 	}
@@ -201,13 +321,13 @@ func (va *virtualAuthenticator) getAssertion(options *protocol.PublicKeyCredenti
 
 // buildAuthData constructs the raw authenticator data bytes.
 // Layout: rpIdHash (32) || flags (1) || signCount (4) || attestedCredentialData
-func (va *virtualAuthenticator) buildAuthData(credentialID []byte, privKey *ecdsa.PrivateKey) ([]byte, error) {
+func (va *virtualAuthenticator) buildAuthData(credentialID []byte, key virtualKey) ([]byte, error) {
 	rpIDHash := sha256.Sum256([]byte(va.rpID))
 
 	// flags: UP (bit 0) | AT (bit 6) = 0x41
 	flags := byte(0x41)
 
-	coseKey, err := marshalCOSEPublicKey(privKey)
+	coseKey, err := key.cosePublicKey()
 	if err != nil {
 		return nil, err
 	}
@@ -237,31 +357,4 @@ func (va *virtualAuthenticator) buildAttestationObject(authData []byte) ([]byte,
 		"authData": authData,
 	}
 	return cbor.Marshal(attObj)
-}
-
-// marshalCOSEPublicKey encodes an ECDSA P-256 public key in COSE_Key format (CBOR).
-func marshalCOSEPublicKey(privKey *ecdsa.PrivateKey) ([]byte, error) {
-	ecdhKey, err := privKey.PublicKey.ECDH()
-	if err != nil {
-		return nil, err
-	}
-	// Bytes() returns the uncompressed point: 0x04 || x (32 bytes) || y (32 bytes)
-	uncompressed := ecdhKey.Bytes()
-	x := uncompressed[1:33]
-	y := uncompressed[33:65]
-
-	// COSE_Key with integer keys:
-	//   1 (kty): 2 (EC2)
-	//   3 (alg): -7 (ES256)
-	//  -1 (crv): 1 (P-256)
-	//  -2 (x):   x coordinate
-	//  -3 (y):   y coordinate
-	coseKey := map[int]any{
-		1:  2,
-		3:  -7,
-		-1: 1,
-		-2: x,
-		-3: y,
-	}
-	return cbor.Marshal(coseKey)
 }

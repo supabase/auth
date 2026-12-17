@@ -291,11 +291,18 @@ func (ts *PasskeyTestSuite) TestAuthenticationOptionsRateLimited() {
 // registerPasskey is a test helper that registers a passkey for the test user
 // and returns the authenticator (with stored credential) for later assertion.
 func (ts *PasskeyTestSuite) registerPasskey() (*virtualAuthenticator, *PasskeyMetadataResponse) {
-	token := ts.generateToken(ts.TestUser, &ts.TestSession.ID)
 	authenticator := &virtualAuthenticator{
 		rpID:   ts.Config.WebAuthn.RPID,
 		origin: ts.Config.WebAuthn.RPOrigins[0],
 	}
+
+	return authenticator, ts.registerPasskeyWith(authenticator)
+}
+
+// registerPasskeyWith is a test helper that registers a passkey for the test user
+// using the given authenticator, which stores the credential for later assertion.
+func (ts *PasskeyTestSuite) registerPasskeyWith(authenticator *virtualAuthenticator) *PasskeyMetadataResponse {
+	token := ts.generateToken(ts.TestUser, &ts.TestSession.ID)
 
 	w := ts.makeRequest(http.MethodPost, "http://localhost/passkeys/registration/options", nil, withBearerToken(token))
 	ts.Require().Equal(http.StatusOK, w.Code)
@@ -315,5 +322,5 @@ func (ts *PasskeyTestSuite) registerPasskey() (*virtualAuthenticator, *PasskeyMe
 	var passkeyResp PasskeyMetadataResponse
 	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&passkeyResp))
 
-	return authenticator, &passkeyResp
+	return &passkeyResp
 }
