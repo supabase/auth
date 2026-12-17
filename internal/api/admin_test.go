@@ -864,6 +864,64 @@ func (ts *AdminTestSuite) TestAdminUserDelete() {
 	}
 }
 
+func (ts *AdminTestSuite) TestAdminUserDeleteBlockedByDatabase() {
+	require.NoError(ts.T(), ts.API.db.RawQuery(`
+		create table if not exists auth.admin_delete_blocker (
+			user_id uuid not null references auth.users (id)
+		)`).Exec())
+	defer func() {
+		require.NoError(ts.T(), ts.API.db.RawQuery(`drop table if exists auth.admin_delete_blocker`).Exec())
+	}()
+
+	u, err := models.NewUser("", "test-delete-blocked@example.com", "test", ts.Config.JWT.Aud, nil)
+	require.NoError(ts.T(), err)
+	require.NoError(ts.T(), ts.API.db.Create(u))
+	require.NoError(ts.T(), ts.API.db.RawQuery(`insert into auth.admin_delete_blocker (user_id) values (?)`, u.ID).Exec())
+
+	cases := []struct {
+		desc       string
+		apiVersion string
+		code       int
+		errorCode  string
+	}{
+		{
+			desc:       "initial API version returns the Postgres error",
+			apiVersion: "",
+			code:       http.StatusInternalServerError,
+			errorCode:  "23503",
+		},
+		{
+			desc:       "2024-01-01 API version returns user_delete_blocked",
+			apiVersion: "2024-01-01",
+			code:       http.StatusConflict,
+			errorCode:  apierrors.ErrorCodeUserDeleteBlocked,
+		},
+	}
+
+	for _, c := range cases {
+		ts.Run(c.desc, func() {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/admin/users/%s", u.ID), nil)
+			req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", ts.token))
+			if c.apiVersion != "" {
+				req.Header.Set(APIVersionHeaderName, c.apiVersion)
+			}
+
+			ts.API.handler.ServeHTTP(w, req)
+			require.Equal(ts.T(), c.code, w.Code)
+
+			var body map[string]interface{}
+			require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&body))
+			require.Equal(ts.T(), c.errorCode, body["code"])
+			require.Contains(ts.T(), body["message"], "admin_delete_blocker")
+		})
+	}
+
+	// The user is still there: the delete was refused, not half done.
+	_, err = models.FindUserByID(ts.API.db, u.ID)
+	require.NoError(ts.T(), err)
+}
+
 func (ts *AdminTestSuite) TestAdminUserSoftDeletion() {
 	// create user
 	u, err := models.NewUser("123456789", "test@example.com", "secret", ts.Config.JWT.Aud, map[string]interface{}{"name": "test"})
