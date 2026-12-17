@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.200.0](https://github.com/supabase/auth/compare/v2.199.0...v2.200.0) (2026-12-16)
+
+
+### Features
+
+* warn when a Postgres hook exceeds its timeout without failing ([#3002](https://github.com/supabase/auth/issues/3002)) ([18b398b](https://github.com/supabase/auth/commit/18b398b544fc7f898ddfb0a00d5a2854b05355cb))
+
+
+### Bug Fixes
+
+* bump go to 1.27.5 and x/net, etree, goxmldsig, go-jose to patch vulns ([#3009](https://github.com/supabase/auth/issues/3009)) ([3272cc4](https://github.com/supabase/auth/commit/3272cc4d3e9abbacc11c7699ecaa76ca0015119f))
+* don't return the hook URI in hook error responses ([#3010](https://github.com/supabase/auth/issues/3010)) ([d0b1484](https://github.com/supabase/auth/commit/d0b148462f9b964e0f5a6264aacbfea6932d5698))
+* **mfa:** prevent lockout removing last factor after recovery sign-in ([#2976](https://github.com/supabase/auth/issues/2976)) ([de07a71](https://github.com/supabase/auth/commit/de07a71a7245e11076c5cc385afd6cd55b71ef76))
+* report the chi route in http.server.request.duration metrics ([#2988](https://github.com/supabase/auth/issues/2988)) ([adc88bd](https://github.com/supabase/auth/commit/adc88bda133ed3dbc4fc38b42a5e0901f12a98ed))
+* require a session for OAuth client tokens ([#3005](https://github.com/supabase/auth/issues/3005)) ([9d6c7e7](https://github.com/supabase/auth/commit/9d6c7e76c4e3c4606ade700d8024a392bbb77884))
+* use flow state expiry for OAuth client state ([#3008](https://github.com/supabase/auth/issues/3008)) ([649ab6a](https://github.com/supabase/auth/commit/649ab6a69fb0047b280379b107b275457aef7fdd))
+
 ## [2.199.0](https://github.com/supabase/auth/compare/v2.198.0...v2.199.0) (2026-11-25)
 
 
