@@ -316,6 +316,11 @@ func (a *API) IdTokenGrant(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 	}
 
+	// Same rule as the OAuth callback: an email is required unless email_optional is on.
+	if len(userData.Emails) == 0 && !emailOptional {
+		return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailAddressNotProvided, "Error getting user email from ID token")
+	}
+
 	var createdUser bool
 	var token *AccessTokenResponse
 	var grantParams models.GrantParams
