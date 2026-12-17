@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
@@ -37,6 +38,9 @@ type azureProvider struct {
 	// ExpectedIssuer contains the issuer URL of that tenant.
 	ExpectedIssuer string
 
+	// ClientAssertionFile is read on every exchange, since the token is rotated.
+	ClientAssertionFile string
+
 	cache *OIDCProviderCache
 }
 
@@ -53,7 +57,13 @@ func IsAzureCIAMIssuer(issuer string) bool {
 
 // NewAzureProvider creates a Azure account provider.
 func NewAzureProvider(ext conf.OAuthProviderConfiguration, scopes string, cache *OIDCProviderCache) (OAuthProvider, error) {
-	if err := ext.ValidateOAuth(); err != nil {
+	assertionFile := ext.ClientAssertionFile
+	if assertionFile != "" {
+		if err := ext.ValidateOAuthClientAssertion(); err != nil {
+			return nil, err
+		}
+		ext.Secret = ""
+	} else if err := ext.ValidateOAuth(); err != nil {
 		return nil, err
 	}
 
@@ -78,23 +88,44 @@ func NewAzureProvider(ext conf.OAuthProviderConfiguration, scopes string, cache 
 		}
 	}
 
+	endpoint := oauth2.Endpoint{
+		AuthURL:  authHost + "/oauth2/v2.0/authorize",
+		TokenURL: authHost + "/oauth2/v2.0/token",
+	}
+	if assertionFile != "" {
+		// No secret, so no Basic auth.
+		endpoint.AuthStyle = oauth2.AuthStyleInParams
+	}
+
 	return &azureProvider{
 		Config: &oauth2.Config{
 			ClientID:     ext.ClientID[0],
 			ClientSecret: ext.Secret,
-			Endpoint: oauth2.Endpoint{
-				AuthURL:  authHost + "/oauth2/v2.0/authorize",
-				TokenURL: authHost + "/oauth2/v2.0/token",
-			},
-			RedirectURL: ext.RedirectURI,
-			Scopes:      oauthScopes,
+			Endpoint:     endpoint,
+			RedirectURL:  ext.RedirectURI,
+			Scopes:       oauthScopes,
 		},
-		ExpectedIssuer: expectedIssuer,
-		cache:          cache,
+		ExpectedIssuer:      expectedIssuer,
+		ClientAssertionFile: assertionFile,
+		cache:               cache,
 	}, nil
 }
 
 func (g azureProvider) GetOAuthToken(ctx context.Context, code string, opts ...oauth2.AuthCodeOption) (*oauth2.Token, error) {
+	if g.ClientAssertionFile != "" {
+		assertion, err := os.ReadFile(g.ClientAssertionFile)
+		if err != nil {
+			return nil, fmt.Errorf("azure: cannot read client assertion: %w", err)
+		}
+		token := strings.TrimSpace(string(assertion))
+		if token == "" {
+			return nil, fmt.Errorf("azure: client assertion file %s is empty", g.ClientAssertionFile)
+		}
+		opts = append(opts,
+			oauth2.SetAuthURLParam("client_assertion_type", ClientAssertionTypeJWTBearer),
+			oauth2.SetAuthURLParam("client_assertion", token),
+		)
+	}
 	return g.Exchange(ctx, code, opts...)
 }
 
