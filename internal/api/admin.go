@@ -12,6 +12,7 @@ import (
 	"github.com/sethvargo/go-password/password"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/api/provider"
+	"github.com/supabase/auth/internal/api/shared"
 	"github.com/supabase/auth/internal/models"
 	"github.com/supabase/auth/internal/observability"
 	"github.com/supabase/auth/internal/storage"
@@ -44,9 +45,9 @@ type adminUserUpdateFactorParams struct {
 }
 
 type AdminListUsersResponse struct {
-	Users      []*models.User            `json:"users"`
-	Aud        string                    `json:"aud"`
-	Pagination *CursorPaginationResponse `json:"pagination,omitempty"`
+	Users      []*models.User                   `json:"users"`
+	Aud        string                           `json:"aud"`
+	Pagination *shared.CursorPaginationResponse `json:"pagination,omitempty"`
 }
 
 func (a *API) loadUser(w http.ResponseWriter, r *http.Request) (context.Context, error) {
@@ -153,7 +154,7 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) error {
 // page exists, trims to Limit, and emits the next cursor via both the response
 // body and a Link: rel="next" header.
 func (a *API) adminUsersKeyset(w http.ResponseWriter, r *http.Request, db *storage.Connection, aud string, sortParams *models.SortParams, filter string) error {
-	p, err := parseKeysetParams(r)
+	p, err := shared.ParseKeysetParams(r)
 	if err != nil {
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Bad Pagination Parameters: %v", err).WithInternalError(err)
 	}
@@ -164,16 +165,16 @@ func (a *API) adminUsersKeyset(w http.ResponseWriter, r *http.Request, db *stora
 	}
 
 	hasMore := uint64(len(users)) > p.Limit
-	var nextCursor *Cursor
+	var nextCursor *shared.Cursor
 	if hasMore {
 		users = users[:p.Limit]
 		last := users[len(users)-1]
-		nextCursor = &Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		nextCursor = &shared.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
 	}
 
-	addKeysetPaginationHeaders(w, r, nextCursor)
+	shared.AddKeysetPaginationHeaders(w, r, nextCursor)
 
-	pagination := &CursorPaginationResponse{HasMore: hasMore}
+	pagination := &shared.CursorPaginationResponse{HasMore: hasMore}
 	if nextCursor != nil {
 		pagination.NextCursor = nextCursor.String()
 	}

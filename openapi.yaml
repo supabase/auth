@@ -2277,7 +2277,18 @@ paths:
     get:
       summary: List OAuth clients (admin)
       description: >
-        Retrieves a list of all registered OAuth clients. Only available when OAuth server is enabled.
+        Retrieves registered OAuth clients, newest first. Only available when OAuth server is enabled.
+
+
+        Without the `X-Supabase-Api-Version` header, or with a version earlier than `2026-12-15`, the
+        response contains every client and the `limit` and `cursor` parameters are ignored.
+
+
+        With `X-Supabase-Api-Version: 2026-12-15` (or later) the list is paginated with an opaque
+        cursor. Pass the `pagination.next_cursor` value of a response as the `cursor` of the next
+        request until `pagination.has_more` is false. The `Link` response header carries the URL of
+        the next page with `rel="next"`. No `X-Total-Count` header is returned and the `page` and
+        `per_page` parameters are ignored.
       tags:
         - admin
         - oauth-server
@@ -2285,21 +2296,34 @@ paths:
         - APIKeyAuth: []
           AdminAuth: []
       parameters:
-        - name: page
+        - name: X-Supabase-Api-Version
+          in: header
+          description: Set to `2026-12-15` or later to enable cursor pagination.
+          schema:
+            type: string
+            format: date
+            example: "2026-12-15"
+        - name: limit
           in: query
+          description: Page size. Only used with API version `2026-12-15` or later. Values above 1000 are capped at 1000.
           schema:
             type: integer
             minimum: 1
-            default: 1
-        - name: per_page
-          in: query
-          schema:
-            type: integer
-            minimum: 1
+            maximum: 1000
             default: 50
+        - name: cursor
+          in: query
+          description: Opaque cursor from `pagination.next_cursor` of the previous page. Only used with API version `2026-12-15` or later.
+          schema:
+            type: string
       responses:
         200:
           description: List of OAuth clients
+          headers:
+            Link:
+              description: URL of the next page with `rel="next"`. Only present with API version `2026-12-15` or later, when more clients are available.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -2309,6 +2333,21 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/OAuthClientSchema"
+                  pagination:
+                    type: object
+                    description: Only present with API version `2026-12-15` or later.
+                    properties:
+                      next_cursor:
+                        type: string
+                        description: Cursor for the next page. Omitted when `has_more` is false.
+                      has_more:
+                        type: boolean
+        400:
+          description: Invalid `limit` or `cursor`. Only with API version `2026-12-15` or later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
         401:
           $ref: "#/components/responses/UnauthorizedResponse"
         403:
