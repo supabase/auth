@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	wbnprotocol "github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/gofrs/uuid"
 
 	"github.com/pquerna/otp"
@@ -71,6 +73,67 @@ func TestIsFactorTypeVerifyEnabled(t *testing.T) {
 	for factorType, want := range cases {
 		require.Equal(t, want, isFactorTypeVerifyEnabled(config, factorType), factorType)
 	}
+}
+
+func TestWebAuthnExcludeList(t *testing.T) {
+	// Round-trip the credentials through the database representation, so the
+	// test also covers that the transports recorded at registration are kept.
+	stored := func(t *testing.T, cred webauthn.Credential) *models.MFAWebAuthnCredential {
+		value, err := (&models.MFAWebAuthnCredential{Credential: cred}).Value()
+		require.NoError(t, err)
+		loaded := &models.MFAWebAuthnCredential{}
+		require.NoError(t, loaded.Scan(value))
+		return loaded
+	}
+	factor := func(status models.FactorState, cred *models.MFAWebAuthnCredential) models.Factor {
+		return models.Factor{
+			FactorType:         models.WebAuthn,
+			Status:             status.String(),
+			WebAuthnCredential: cred,
+		}
+	}
+
+	platform := stored(t, webauthn.Credential{
+		ID:        []byte("platform-credential"),
+		Transport: []wbnprotocol.AuthenticatorTransport{wbnprotocol.Internal, wbnprotocol.Hybrid},
+	})
+	securityKey := stored(t, webauthn.Credential{
+		ID:        []byte("security-key-credential"),
+		Transport: []wbnprotocol.AuthenticatorTransport{wbnprotocol.USB, wbnprotocol.NFC},
+	})
+	noTransports := stored(t, webauthn.Credential{ID: []byte("no-transports-credential")})
+
+	user := &models.User{
+		Factors: []models.Factor{
+			factor(models.FactorStateVerified, platform),
+			factor(models.FactorStateVerified, securityKey),
+			factor(models.FactorStateVerified, noTransports),
+			factor(models.FactorStateUnverified, nil),
+			{FactorType: models.TOTP, Status: models.FactorStateVerified.String()},
+		},
+	}
+
+	excludeList := webAuthnExcludeList(user)
+	require.Len(t, excludeList, 3)
+
+	for _, descriptor := range excludeList {
+		require.Equal(t, wbnprotocol.PublicKeyCredentialType, descriptor.Type)
+	}
+
+	require.Equal(t, []byte("platform-credential"), []byte(excludeList[0].CredentialID))
+	require.Equal(t, []wbnprotocol.AuthenticatorTransport{wbnprotocol.Internal, wbnprotocol.Hybrid}, excludeList[0].Transport)
+
+	require.Equal(t, []byte("security-key-credential"), []byte(excludeList[1].CredentialID))
+	require.Equal(t, []wbnprotocol.AuthenticatorTransport{wbnprotocol.USB, wbnprotocol.NFC}, excludeList[1].Transport)
+
+	// A credential without recorded transports must not be given any, so that
+	// the client checks every authenticator for it.
+	require.Equal(t, []byte("no-transports-credential"), []byte(excludeList[2].CredentialID))
+	require.Empty(t, excludeList[2].Transport)
+
+	encoded, err := json.Marshal(excludeList[2])
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "transports")
 }
 
 func TestHasUsableNonRecoveryFactor(t *testing.T) {
