@@ -74,6 +74,8 @@ type OAuthProviderConfiguration struct {
 	// SkipNonceCheck bypasses nonce verification during OIDC token validation.
 	// Note: Nonce verification helps prevent replay attacks; only disable when necessary.
 	SkipNonceCheck bool `json:"skip_nonce_check" split_words:"true"`
+	// ClientAssertionFile is a JWT file sent as client_assertion instead of the secret (Azure only).
+	ClientAssertionFile string `json:"client_assertion_file" split_words:"true"`
 }
 
 // OAuthServerConfiguration holds OAuth server configuration
@@ -1415,13 +1417,25 @@ func (c *GlobalConfiguration) Validate() error {
 }
 
 func (o *OAuthProviderConfiguration) ValidateOAuth() error {
+	return o.validateOAuth(true)
+}
+
+// ValidateOAuthClientAssertion is ValidateOAuth without the secret, for ClientAssertionFile.
+func (o *OAuthProviderConfiguration) ValidateOAuthClientAssertion() error {
+	if o.ClientAssertionFile == "" {
+		return errors.New("missing OAuth client assertion file")
+	}
+	return o.validateOAuth(false)
+}
+
+func (o *OAuthProviderConfiguration) validateOAuth(requireSecret bool) error {
 	if !o.Enabled {
 		return errors.New("provider is not enabled")
 	}
 	if len(o.ClientID) == 0 {
 		return errors.New("missing OAuth client ID")
 	}
-	if o.Secret == "" {
+	if requireSecret && o.Secret == "" {
 		return errors.New("missing OAuth secret")
 	}
 	if o.RedirectURI == "" {
