@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -164,6 +165,21 @@ func handleResponseErrorHTTP(log *logrus.Entry, apiVersion APIVersion, err error
 	}
 
 	if apiVersion.Compare(APIVersion20240101) >= 0 {
+		// Preserve explicit PostgREST-style PTxxx HTTP status codes raised by
+		// user-defined Postgres triggers (e.g. PT403) without forwarding raw
+		// SQL hints/details or non-PT database errors.
+		if pgErr := utilities.NewPostgresError(e.InternalError); pgErr != nil && strings.HasPrefix(pgErr.Code, "PT") && pgErr.HttpStatusCode >= http.StatusBadRequest && pgErr.HttpStatusCode < 600 {
+			resp := HTTPErrorResponse20240101{
+				Code:    pgErr.Code,
+				Message: pgErr.Message,
+			}
+
+			if jsonErr := sendJSON(w, pgErr.HttpStatusCode, resp); jsonErr != nil && jsonErr != context.DeadlineExceeded {
+				log.WithError(jsonErr).Warn("Failed to send JSON on ResponseWriter")
+			}
+			return true
+		}
+
 		resp := HTTPErrorResponse20240101{
 			Code:    e.ErrorCode,
 			Message: e.Message,
