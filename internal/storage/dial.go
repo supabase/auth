@@ -111,7 +111,6 @@ func applyDBDriver(
 	if config.DB.Driver != "postgres" {
 		logrus.Warn("DEPRECATION NOTICE: only PostgreSQL is supported by Supabase's GoTrue, will be removed soon")
 	} else {
-		// pop v5 uses pgx as the default PostgreSQL driver
 		driver = "pgx"
 	}
 
