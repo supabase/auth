@@ -25,19 +25,13 @@ let
     GOTRUE_JWT_EXP = "3600";
     GOTRUE_MAILER_AUTOCONFIRM = "true";
 
-    # Both v2 & v3 support reloading via signals, on linux this is SIGUSR1.
     GOTRUE_RELOADING_SIGNAL_ENABLED = "true";
     GOTRUE_RELOADING_SIGNAL_NUMBER = "10";
 
-    # Both v2 & v3 disable the poller. While gotrue sets it to off by default we
-    # defensively set it to false here.
     GOTRUE_RELOADING_POLLER_ENABLED = "false";
 
-    # Determines how much idle time must pass before triggering a reload. This
-    # ensures only 1 reload operation occurs during a burst of config updates.
     GOTRUE_RELOADING_GRACE_PERIOD_INTERVAL = "2s";
 
-    # v3 does not use filesystem notifications for config reloads.
     GOTRUE_RELOADING_NOTIFY_ENABLED = "false";
 
     GOTRUE_SITE_URL = "http://localhost:3000";
@@ -58,7 +52,6 @@ let
     SMTP_SENDER_NAME = "Supabase";
     SMTP_USER = "";
   };
-  # Non-secret settings only: this file lives in the world-readable nix store.
   auth_env = pkgs.writeText "auth.env" (
     lib.concatStringsSep "\n" (
       lib.mapAttrsToList (name: value: "${name}=${value}") (default_settings // cfg.settings)

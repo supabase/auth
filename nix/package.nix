@@ -7,8 +7,7 @@
 let
   filter = inputs.nix-filter.lib;
   version = "2.199.0";
-  # go.mod requires Go 1.27.5, newer than the Go in nixpkgs. Drop this
-  # override once nixpkgs ships Go 1.27.5.
+  # go.mod requires Go 1.27.5, which nixpkgs lacks; drop once it ships.
   go = pkgs.go.overrideAttrs (_: rec {
     version = "1.27.5";
     src = pkgs.fetchurl {
@@ -36,7 +35,6 @@ in
 
   vendorHash = "sha256-qsnwdiCDFiDsU0DSycz23u4/C51KZWbk+PA9m5+PU0g=";
 
-  # Same version stamp as the Makefile, so the binary reports its release.
   ldflags = [ "-X github.com/supabase/auth/internal/utilities.Version=v${version}" ];
 
   buildFlags = [
@@ -44,7 +42,7 @@ in
     "netgo"
   ];
 
-  # we cannot run test in the sandbox as tests rely on postgresql tcp connection
+  # tests need a postgresql tcp connection, unavailable in the sandbox
   doCheck = false;
 
   subPackages = [ "." ];

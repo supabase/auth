@@ -18,7 +18,6 @@ flake.inputs.nixpkgs.lib.nixos.runTest {
       services.auth = {
         enable = true;
         package = perSystem.self.default;
-        # Test-only credentials. Real deployments keep this file outside the store.
         environmentFile = toString (
           pkgs.writeText "gotrue-secrets.env" ''
             DATABASE_URL=postgres://supabase_auth_admin:secret@localhost:5432/postgres
