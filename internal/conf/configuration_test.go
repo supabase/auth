@@ -1337,3 +1337,12 @@ func TestApplyDefaultsOtpLength(t *testing.T) {
 		require.Equal(t, c.want, cfg.MFA.Phone.OtpLength, "mfa phone %d", c.in)
 	}
 }
+
+func TestUnsetJWTDefaultGroupName(t *testing.T) {
+	unset := JWTConfiguration{}
+	require.Equal(t, "", unset.DefaultGroupName)
+	require.Equal(t, "authenticated", unset.RoleForNewUser())
+
+	custom := JWTConfiguration{DefaultGroupName: "custom_role"}
+	require.Equal(t, "custom_role", custom.RoleForNewUser())
+}
