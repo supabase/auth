@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"fmt"
 	"testing"
 
 	mrand "math/rand"
@@ -35,6 +36,11 @@ func TestGenerateOtp(t *testing.T) {
 			assert.Equal(t, test.digits, len(otp))
 			assert.Equal(t, test.exp, otp)
 		}
+	}
+
+	// lengths whose upper bound does not fit in an int64
+	for _, digits := range []int{11, 18, 19, 32, 64} {
+		assert.Regexp(t, fmt.Sprintf("^[0-9]{%d}$", digits), GenerateOtp(digits))
 	}
 
 	// and some heavily zero padded values

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -24,16 +23,9 @@ func GenerateOtp(digits int) string {
 }
 
 func generateOtp(r io.Reader, digits int) string {
-	// TODO(cstockton): Change the code to be below and propagate errors so we
-	// can have non-panicing bounds checks. This is just a defensive change so
-	// if someone changes OTP length in the future we don't end up with an
-	// overflowed float64 / panic.
-	//
-	// 	upper := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil)
-	// 	val := must(rand.Int(r, upper))
-	//
-	upper := math.Pow10(digits)
-	val := must(rand.Int(r, big.NewInt(int64(upper))))
+	// Use big.Int as 10^digits overflows int64 above 18 digits.
+	upper := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil)
+	val := must(rand.Int(r, upper))
 
 	// adds a variable zero-padding to the left to ensure otp is uniformly random
 	expr := "%0" + strconv.Itoa(digits) + "v"
