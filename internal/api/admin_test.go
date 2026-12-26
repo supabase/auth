@@ -1126,6 +1126,83 @@ func (ts *AdminTestSuite) TestAdminUserUpdateFactor() {
 	}
 }
 
+func (ts *AdminTestSuite) TestAdminUserUpdateFactorPhoneOfAnotherFactor() {
+	u, err := models.NewUser("", "test-update-factor-phone@example.com", "test", ts.Config.JWT.Aud, nil)
+	require.NoError(ts.T(), err, "Error making new user")
+	require.NoError(ts.T(), ts.API.db.Create(u), "Error creating user")
+
+	newPhoneFactor := func(phone, status string) *models.Factor {
+		f := models.NewPhoneFactor(u, phone, "phone "+phone)
+		f.Status = status
+		require.NoError(ts.T(), f.SetSecret("secretkey", ts.Config.Security.DBEncryption.Encrypt, ts.Config.Security.DBEncryption.EncryptionKeyID, ts.Config.Security.DBEncryption.EncryptionKey))
+		require.NoError(ts.T(), ts.API.db.Create(f), "Error saving new test factor")
+		return f
+	}
+
+	updatePhone := func(f *models.Factor, phone string) *httptest.ResponseRecorder {
+		var buffer bytes.Buffer
+		require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{"phone": phone}))
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/users/%s/factors/%s/", u.ID, f.ID), &buffer)
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", ts.token))
+		ts.API.handler.ServeHTTP(w, req)
+		return w
+	}
+
+	verified := newPhoneFactor("15550000001", models.FactorStateVerified.String())
+	target := newPhoneFactor("15550000002", models.FactorStateVerified.String())
+
+	// the number of another verified phone factor of the user is refused
+	w := updatePhone(target, "+15550000001")
+	require.Equal(ts.T(), http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Contains(ts.T(), w.Body.String(), string(apierrors.ErrorCodeMFAVerifiedFactorExists))
+
+	unchanged, err := models.FindFactorByFactorID(ts.API.db, target.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), "15550000002", unchanged.Phone.String())
+
+	// the number of an unverified phone factor of the user replaces that factor, as when enrolling
+	unverified := newPhoneFactor("15550000003", models.FactorStateUnverified.String())
+	w = updatePhone(target, "+15550000003")
+	require.Equal(ts.T(), http.StatusOK, w.Code, w.Body.String())
+
+	updated, err := models.FindFactorByFactorID(ts.API.db, target.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), "15550000003", updated.Phone.String())
+
+	_, err = models.FindFactorByFactorID(ts.API.db, unverified.ID)
+	require.True(ts.T(), models.IsNotFoundError(err), "the unverified factor should be deleted")
+
+	_, err = models.FindFactorByFactorID(ts.API.db, verified.ID)
+	require.NoError(ts.T(), err)
+}
+
+func (ts *AdminTestSuite) TestAdminUserUpdateFactorFriendlyNameOfAnotherFactor() {
+	u, err := models.NewUser("", "test-update-factor-name@example.com", "test", ts.Config.JWT.Aud, nil)
+	require.NoError(ts.T(), err, "Error making new user")
+	require.NoError(ts.T(), ts.API.db.Create(u), "Error creating user")
+
+	first := models.NewTOTPFactor(u, "first")
+	require.NoError(ts.T(), first.SetSecret("secretkey", ts.Config.Security.DBEncryption.Encrypt, ts.Config.Security.DBEncryption.EncryptionKeyID, ts.Config.Security.DBEncryption.EncryptionKey))
+	require.NoError(ts.T(), ts.API.db.Create(first), "Error saving new test factor")
+	second := models.NewTOTPFactor(u, "second")
+	require.NoError(ts.T(), second.SetSecret("secretkey", ts.Config.Security.DBEncryption.Encrypt, ts.Config.Security.DBEncryption.EncryptionKeyID, ts.Config.Security.DBEncryption.EncryptionKey))
+	require.NoError(ts.T(), ts.API.db.Create(second), "Error saving new test factor")
+
+	var buffer bytes.Buffer
+	require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{"friendly_name": "first"}))
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/users/%s/factors/%s/", u.ID, second.ID), &buffer)
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", ts.token))
+	ts.API.handler.ServeHTTP(w, req)
+	require.Equal(ts.T(), http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Contains(ts.T(), w.Body.String(), string(apierrors.ErrorCodeMFAFactorNameConflict))
+
+	unchanged, err := models.FindFactorByFactorID(ts.API.db, second.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), "second", unchanged.FriendlyName)
+}
+
 func (ts *AdminTestSuite) TestAdminUserCreateValidationErrors() {
 	cases := []struct {
 		desc   string
