@@ -354,6 +354,13 @@ func TestParse(t *testing.T) {
 			errStr: `vuln "10" has unexpected details`,
 		},
 		{
+			name: "pass with no vulns",
+			from: loadTestdata(t, "pass-no-vulns.txt"),
+			exp: &Result{
+				Msg: "No vulnerabilities found.\n\nYour code is affected by 0 vulnerabilities.\nThis scan also found 1 vulnerability in packages you import and 1 vulnerability\nin modules you require, but your code doesn't appear to call these\nvulnerabilities.\nUse '-show verbose' for more details.\n",
+			},
+		},
+		{
 			name: "pass with vulns",
 			from: loadTestdata(t, "fail-basic.txt"),
 			exp: &Result{

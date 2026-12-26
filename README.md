@@ -557,6 +557,10 @@ If you do not require email confirmation, you may set this to `true`. Defaults t
 
 Controls the duration an email link or OTP is valid for.
 
+`MAILER_OTP_LENGTH` - `number`
+
+Controls the number of digits of the email OTP sent. Must be between 6 and 64, otherwise 6 is used.
+
 `MAILER_URLPATHS_INVITE` - `string`
 
 URL path to use in the user invite email. Defaults to `/verify`.
@@ -853,7 +857,7 @@ Controls the duration an SMS OTP is valid for.
 
 `SMS_OTP_LENGTH` - `number`
 
-Controls the number of digits of the SMS OTP sent.
+Controls the number of digits of the SMS OTP sent. Must be between 6 and 64, otherwise 6 is used.
 
 `SMS_PROVIDER` - `string`
 

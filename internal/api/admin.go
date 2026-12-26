@@ -672,6 +672,11 @@ func (a *API) adminUserDeleteFactor(w http.ResponseWriter, r *http.Request) erro
 		}); terr != nil {
 			return terr
 		}
+		// Recovery codes can never be a user's only second factor, so they
+		// are removed together with the last verified one.
+		if terr := removeOrphanedRecoveryCodes(r, tx, config, user, factor); terr != nil {
+			return terr
+		}
 		if terr := tx.Destroy(factor); terr != nil {
 			return apierrors.NewInternalServerError("Database error deleting factor").WithInternalError(terr)
 		}

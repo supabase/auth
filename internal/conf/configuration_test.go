@@ -1315,6 +1315,29 @@ func TestApplyDefaultsClampsOtpExp(t *testing.T) {
 	}
 }
 
+func TestApplyDefaultsOtpLength(t *testing.T) {
+	cases := []struct{ in, want int }{
+		{0, 6},
+		{5, 6},
+		{6, 6},
+		{11, 11},
+		{maxOtpLength, maxOtpLength},
+		{maxOtpLength + 1, 6},
+	}
+	for _, c := range cases {
+		cfg := &GlobalConfiguration{}
+		cfg.JWT.Secret = "a-jwt-secret-for-tests-only"
+		cfg.Mailer.OtpLength = c.in
+		cfg.Sms.OtpLength = c.in
+		cfg.MFA.Phone.OtpLength = c.in
+		require.NoError(t, cfg.ApplyDefaults())
+
+		require.Equal(t, c.want, cfg.Mailer.OtpLength, "mailer %d", c.in)
+		require.Equal(t, c.want, cfg.Sms.OtpLength, "sms %d", c.in)
+		require.Equal(t, c.want, cfg.MFA.Phone.OtpLength, "mfa phone %d", c.in)
+	}
+}
+
 func TestUnsetJWTDefaultGroupName(t *testing.T) {
 	unset := JWTConfiguration{}
 	require.Equal(t, "", unset.DefaultGroupName)

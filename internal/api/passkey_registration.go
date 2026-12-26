@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/models"
+	"github.com/supabase/auth/internal/observability"
 	"github.com/supabase/auth/internal/storage"
 	"github.com/supabase/auth/internal/utilities"
 )
@@ -183,6 +184,8 @@ func (a *API) PasskeyRegistrationVerify(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeWebAuthnVerificationFailed, "Credential verification failed").WithInternalError(err)
 	}
+
+	logCrossOriginWebAuthnCeremony(observability.GetLogEntry(r).Entry, "passkey_registration", parsedResponse.Response.CollectedClientData)
 
 	friendlyName := utilities.PasskeyFriendlyName(credential.Authenticator.AAGUID)
 	passkeyCredential := models.NewWebAuthnCredential(user.ID, credential, friendlyName)

@@ -26,6 +26,13 @@ const defaultChallengeExpiryDuration float64 = 300
 const defaultFactorExpiryDuration time.Duration = 300 * time.Second
 const defaultFlowStateExpiryDuration time.Duration = 300 * time.Second
 
+// minOtpLength and maxOtpLength bound the configurable number of digits in an
+// OTP. Lengths outside of this range fall back to 6.
+const (
+	minOtpLength = 6
+	maxOtpLength = 64
+)
+
 // maxOtpExp is the largest OTP validity window, in seconds, that survives
 // conversion to a time.Duration, which counts nanoseconds in an int64. That is
 // roughly 292 years. ApplyDefaults clamps OtpExp to it so the conversion cannot
@@ -1255,7 +1262,7 @@ func (config *GlobalConfiguration) ApplyDefaults() error {
 		config.Mailer.OtpExp = maxOtpExp
 	}
 
-	if config.Mailer.OtpLength == 0 || config.Mailer.OtpLength < 6 || config.Mailer.OtpLength > 10 {
+	if config.Mailer.OtpLength < minOtpLength || config.Mailer.OtpLength > maxOtpLength {
 		// 6-digit otp by default
 		config.Mailer.OtpLength = 6
 	}
@@ -1276,7 +1283,7 @@ func (config *GlobalConfiguration) ApplyDefaults() error {
 		config.Sms.OtpExp = maxOtpExp
 	}
 
-	if config.Sms.OtpLength == 0 || config.Sms.OtpLength < 6 || config.Sms.OtpLength > 10 {
+	if config.Sms.OtpLength < minOtpLength || config.Sms.OtpLength > maxOtpLength {
 		// 6-digit otp by default
 		config.Sms.OtpLength = 6
 	}
@@ -1322,7 +1329,7 @@ func (config *GlobalConfiguration) ApplyDefaults() error {
 		config.MFA.Phone.MaxFrequency = 1 * time.Minute
 	}
 
-	if config.MFA.Phone.OtpLength < 6 || config.MFA.Phone.OtpLength > 10 {
+	if config.MFA.Phone.OtpLength < minOtpLength || config.MFA.Phone.OtpLength > maxOtpLength {
 		// 6-digit otp by default
 		config.MFA.Phone.OtpLength = 6
 	}

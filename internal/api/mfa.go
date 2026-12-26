@@ -165,6 +165,73 @@ func hasUsableNonRecoveryFactor(config *conf.GlobalConfiguration, factors []mode
 	return false
 }
 
+// hasVerifiedNonRecoveryFactor reports whether the user has a verified second
+// factor other than recovery codes, regardless of whether its type can
+// currently be verified.
+func hasVerifiedNonRecoveryFactor(factors []models.Factor, excludeID uuid.UUID) bool {
+	for _, f := range factors {
+		if f.ID != excludeID && f.IsVerified() && !f.IsRecoveryCodeFactor() {
+			return true
+		}
+	}
+
+	return false
+}
+
+const recoveryCodesDeletedReasonLastFactorRemoved = "last_factor_removed"
+
+// removeOrphanedRecoveryCodes deletes the user's recovery codes when removing
+// factor leaves the user without any other verified second factor, since
+// recovery codes can never be a user's only second factor.
+func removeOrphanedRecoveryCodes(r *http.Request, tx *storage.Connection, config *conf.GlobalConfiguration, user *models.User, factor *models.Factor) error {
+	if !factor.IsVerified() || factor.IsRecoveryCodeFactor() {
+		return nil
+	}
+
+	// Locking the set serializes concurrent removals of the user's remaining
+	// factors, so the last one to run is the one that removes the codes.
+	set, err := models.FindRecoveryCodeSetForUpdate(tx, user.ID)
+	if err != nil {
+		if models.IsNotFoundError(err) {
+			// no recovery codes are enrolled, nothing to remove.
+			return nil
+		}
+
+		return apierrors.NewInternalServerError("Database error locking recovery code set").WithInternalError(err)
+	}
+
+	if err := tx.Load(user, "Factors"); err != nil {
+		return apierrors.NewInternalServerError("Database error loading factors").WithInternalError(err)
+	}
+
+	if hasVerifiedNonRecoveryFactor(user.Factors, factor.ID) {
+		return nil
+	}
+
+	recoveryFactor, err := models.FindFactorByFactorID(tx, set.MFAFactorID)
+	if err != nil {
+		return apierrors.NewInternalServerError("Database error finding recovery code factor").WithInternalError(err)
+	}
+
+	// The FK cascade removes the set and every code.
+	if err := tx.Destroy(recoveryFactor); err != nil {
+		return apierrors.NewInternalServerError("Database error deleting recovery code factor").WithInternalError(err)
+	}
+
+	if err := models.NewAuditLogEntry(config.AuditLog, r, tx, user, models.RecoveryCodesDeletedAction, utilities.GetIPAddress(r), map[string]any{
+		"factor_id": recoveryFactor.ID,
+		"reason":    recoveryCodesDeletedReasonLastFactorRemoved,
+	}); err != nil {
+		return err
+	}
+
+	if err := recoveryFactor.DowngradeSessionsToAAL1(tx); err != nil {
+		return apierrors.NewInternalServerError("Database error downgrading sessions").WithInternalError(err)
+	}
+
+	return nil
+}
+
 func (a *API) enrollPhoneFactor(w http.ResponseWriter, r *http.Request, params *EnrollFactorParams) error {
 	ctx := r.Context()
 	config := a.config
@@ -1079,22 +1146,10 @@ func (a *API) UnenrollFactor(w http.ResponseWriter, r *http.Request) error {
 	err = db.Transaction(func(tx *storage.Connection) error {
 		var terr error
 
-		// Recovery codes can never be a user's only second factor.
-		if factor.IsVerified() {
-			_, terr := models.FindRecoveryCodeSetForUpdate(tx, user.ID)
-			if terr == nil {
-				if terr := tx.Load(user, "Factors"); terr != nil {
-					return apierrors.NewInternalServerError("Database error loading factors").WithInternalError(terr)
-				}
-
-				if !hasUsableNonRecoveryFactor(config, user.Factors, factor.ID) {
-					return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeMFARecoveryCodesSoleFactor, "Recovery codes cannot be the only verified factor. Please enroll another factor before unenrolling this one or delete your recovery codes.")
-				}
-			} else if !models.IsNotFoundError(terr) {
-				return apierrors.NewInternalServerError("Database error locking recovery code set").WithInternalError(terr)
-			}
-
-			// no recovery codes are enrolled, nothing to protect.
+		// Recovery codes can never be a user's only second factor, so they
+		// are removed together with the last verified one.
+		if terr := removeOrphanedRecoveryCodes(r, tx, config, user, factor); terr != nil {
+			return terr
 		}
 
 		if terr := tx.Destroy(factor); terr != nil {
