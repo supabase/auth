@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.201.0](https://github.com/supabase/auth/compare/v2.200.0...v2.201.0) (2026-12-26)
+
+
+### Features
+
+* allow OTP lengths up to 64 digits ([#3025](https://github.com/supabase/auth/issues/3025)) ([59ac1a4](https://github.com/supabase/auth/commit/59ac1a40e42d1c3bad4320bd369c53ec3a960789))
+
+
+### Bug Fixes
+
+* upgrade pop to v6.4.1 and pgx to v5 ([#3022](https://github.com/supabase/auth/issues/3022)) ([513f514](https://github.com/supabase/auth/commit/513f51435e080d9c41b2844ff1ed007a2b198192))
+
 ## [2.200.0](https://github.com/supabase/auth/compare/v2.199.0...v2.200.0) (2026-12-16)
 
 
