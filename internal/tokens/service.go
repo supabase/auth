@@ -932,6 +932,32 @@ func (s *Service) IssueRefreshToken(r *http.Request, responseHeaders http.Header
 			responseHeaders.Set("sb-auth-refresh-token-prefix", refreshToken[0:5])
 		}
 
+		// Update auth.identities after auth.users to preserve the users -> identities
+		// lock order used by DELETE FROM auth.users (ON DELETE CASCADE) and SoftDeleteUser.
+		if grantParams.Provider != "" {
+			var identities []models.Identity
+			if terr = tx.Q().
+				Where("user_id = ? AND provider = ?", user.ID, grantParams.Provider).
+				Order("created_at ASC, id ASC").
+				All(&identities); terr != nil {
+				return apierrors.NewInternalServerError("Error loading user identities").WithInternalError(terr)
+			}
+			if len(identities) > 0 {
+				target := &identities[0]
+				userIDStr := user.ID.String()
+				for i := range identities {
+					if identities[i].ProviderID == userIDStr {
+						target = &identities[i]
+						break
+					}
+				}
+				target.LastSignInAt = &now
+				if terr = tx.UpdateOnly(target, "last_sign_in_at"); terr != nil {
+					return apierrors.NewInternalServerError("Error updating identity last_sign_in_at").WithInternalError(terr)
+				}
+			}
+		}
+
 		if grantParams.OAuthClientID != nil && *grantParams.OAuthClientID != uuid.Nil {
 			oAuthClientID = grantParams.OAuthClientID
 		}
