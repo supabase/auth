@@ -29,7 +29,7 @@ func (a *API) ExternalProviderRedirect(w http.ResponseWriter, r *http.Request) e
 	if err != nil {
 		return err
 	}
-	http.Redirect(w, r, rurl, http.StatusFound) // #nosec G710
+	a.redirect(w, r, rurl, http.StatusFound) // #nosec G710
 	return nil
 }
 
@@ -295,7 +295,7 @@ func (a *API) internalExternalProviderCallback(w http.ResponseWriter, r *http.Re
 
 	}
 
-	http.Redirect(w, r, rurl, http.StatusFound) // #nosec G710
+	a.redirect(w, r, rurl, http.StatusFound) // #nosec G710
 	return nil
 }
 
@@ -910,7 +910,12 @@ func redirectErrors(handler apiHandler, w http.ResponseWriter, r *http.Request, 
 		// Add Supabase Auth identifier to help clients distinguish Supabase Auth redirects
 		hq.Set("sb", "")
 		u.Fragment = hq.Encode()
-		http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710
+		res := u.String()
+		if u.Scheme != "" && strings.HasPrefix(res, u.Scheme+":") && !strings.HasPrefix(res, u.Scheme+"://") {
+			res = u.Scheme + "://" + strings.TrimPrefix(res, u.Scheme+":")
+		}
+		w.Header().Set("Location", res)
+		w.WriteHeader(http.StatusFound)
 	}
 }
 
