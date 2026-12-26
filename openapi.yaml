@@ -272,6 +272,7 @@ paths:
                     - invite
                     - magiclink
                     - email_change
+                    - email
                     - sms
                     - phone_change
                 token:
@@ -290,19 +291,24 @@ paths:
                   format: phone
                   description: >
                     Applicable only if `type` is with regards to an phone number.
-                redirect_to:
-                  type: string
-                  format: uri
-                  description: >
-                    (Optional) URL to redirect back into the app on after verification completes successfully. If not specified will use the "Site URL" configuration option. If not allowed per the allow list it will use the "Site URL" configuration option.
 
       responses:
         200:
-          description: An access and refresh token.
+          description: >
+            An access and refresh token. When secure email change is enabled, the first of the two confirmations of an email change returns a message object instead, and no session is issued until the second confirmation.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AccessTokenResponseSchema"
+                oneOf:
+                  - $ref: "#/components/schemas/AccessTokenResponseSchema"
+                  - type: object
+                    properties:
+                      msg:
+                        type: string
+                        example: Confirmation link accepted. Please proceed to confirm link sent to the other email
+                      code:
+                        type: string
+                        example: "200"
         429:
           $ref: "#/components/responses/RateLimitResponse"
 
@@ -436,6 +442,14 @@ paths:
         - auth
       security:
         - APIKeyAuth: []
+      parameters:
+        - name: redirect_to
+          in: query
+          description: >
+            (Optional) URL to redirect back into the app on after the user clicks the link in the email. If not specified will use the "Site URL" configuration option. If not allowed per the allow list it will use the "Site URL" configuration option.
+          schema:
+            type: string
+            format: uri
       requestBody:
         content:
           application/json:
@@ -483,6 +497,14 @@ paths:
         - auth
       security:
         - APIKeyAuth: []
+      parameters:
+        - name: redirect_to
+          in: query
+          description: >
+            (Optional) URL to redirect back into the app on after the user clicks the link in the email. Applicable only if `type` is `signup` or `email_change`. If not specified will use the "Site URL" configuration option. If not allowed per the allow list it will use the "Site URL" configuration option.
+          schema:
+            type: string
+            format: uri
       requestBody:
         content:
           application/json:
@@ -506,6 +528,17 @@ paths:
                     - email_change
                     - sms
                     - phone_change
+                code_challenge:
+                  type: string
+                  description: >
+                    Applicable only if `type` is `signup` or `email_change`.
+                code_challenge_method:
+                  type: string
+                  enum:
+                    - plain
+                    - s256
+                  description: >
+                    Applicable only if `type` is `signup` or `email_change`.
                 gotrue_meta_security:
                   $ref: "#/components/schemas/GoTrueSecurity"
       responses:
@@ -539,6 +572,14 @@ paths:
         - auth
       security:
         - APIKeyAuth: []
+      parameters:
+        - name: redirect_to
+          in: query
+          description: >
+            (Optional) URL to redirect back into the app on after the user clicks the magic link in the email. If not specified will use the "Site URL" configuration option. If not allowed per the allow list it will use the "Site URL" configuration option.
+          schema:
+            type: string
+            format: uri
       requestBody:
         content:
           application/json:
@@ -579,6 +620,14 @@ paths:
         - auth
       security:
         - APIKeyAuth: []
+      parameters:
+        - name: redirect_to
+          in: query
+          description: >
+            (Optional) URL to redirect back into the app on after the user clicks the magic link in the email. If not specified will use the "Site URL" configuration option. If not allowed per the allow list it will use the "Site URL" configuration option.
+          schema:
+            type: string
+            format: uri
       requestBody:
         content:
           application/json:
@@ -929,7 +978,7 @@ paths:
                     msg: No active grant found for this client
 
   /reauthenticate:
-    post:
+    get:
       summary: Reauthenticates the possession of an email or phone number for the purpose of password change.
       description: >
         For a password to be changed on a user account, the user's email or phone number needs to be confirmed before they are allowed to set a new password. This requirement is configurable. This API sends a confirmation email or SMS message. A nonce in this message can be provided in `PUT /user` to change the password on the account.
