@@ -3,6 +3,7 @@ package oauthserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -508,6 +509,17 @@ func (s *Server) handleRefreshTokenGrant(ctx context.Context, w http.ResponseWri
 		ClientID:     clientID,
 	})
 	if err != nil {
+		var oauthErr *apierrors.OAuthError
+		if errors.As(err, &oauthErr) {
+			return oauthErr
+		}
+		var httpErr *apierrors.HTTPError
+		if errors.As(err, &httpErr) && httpErr.HTTPStatus == http.StatusBadRequest {
+			if httpErr.ErrorCode == apierrors.ErrorCodeUserBanned {
+				return apierrors.NewOAuthError("access_denied", httpErr.Message).WithInternalError(httpErr)
+			}
+			return apierrors.NewOAuthError("invalid_grant", httpErr.Message).WithInternalError(httpErr)
+		}
 		return err
 	}
 

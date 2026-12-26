@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/api/shared"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/conf/confload"
@@ -974,4 +978,93 @@ func (ts *OAuthClientTestSuite) TestUserInfoNoOAuthClient() {
 	assert.Nil(ts.T(), response["email"])
 	assert.Nil(ts.T(), response["name"])
 	assert.Nil(ts.T(), response["phone"])
+}
+
+func (ts *OAuthClientTestSuite) TestOAuthTokenRefreshReusePastInterval() {
+	origReuseInterval := ts.Config.Security.RefreshTokenReuseInterval
+	origRotation := ts.Config.Security.RefreshTokenRotationEnabled
+	origAllowReuse := ts.Config.Security.RefreshTokenAllowReuse
+	defer func() {
+		ts.Config.Security.RefreshTokenReuseInterval = origReuseInterval
+		ts.Config.Security.RefreshTokenRotationEnabled = origRotation
+		ts.Config.Security.RefreshTokenAllowReuse = origAllowReuse
+		ts.Server.tokenService.SetTimeFunc(time.Now)
+	}()
+
+	ts.Config.Security.RefreshTokenReuseInterval = 10
+	ts.Config.Security.RefreshTokenRotationEnabled = true
+	ts.Config.Security.RefreshTokenAllowReuse = false
+
+	clock := time.Now()
+	ts.Server.tokenService.SetTimeFunc(func() time.Time {
+		return clock
+	})
+
+	// Register a public client (token_endpoint_auth_method: none) via DCR
+	client, _, err := ts.Server.registerOAuthServerClient(context.Background(), &OAuthServerClientRegisterParams{
+		ClientName:              "Public PKCE Client",
+		RedirectURIs:            []string{"https://example.com/callback"},
+		RegistrationType:        "dynamic",
+		TokenEndpointAuthMethod: "none",
+	})
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), models.OAuthServerClientTypePublic, client.ClientType)
+
+	user := ts.createTestUser("oauth-refresh-reuse@example.com")
+
+	// Issue initial OAuth session + refresh token (as authorization_code grant does)
+	initReq := httptest.NewRequest(http.MethodPost, "/oauth/token", nil)
+	initialTokens, err := ts.Server.tokenService.IssueRefreshToken(
+		initReq,
+		make(http.Header),
+		ts.DB,
+		user,
+		models.OAuthProviderAuthorizationCode,
+		models.GrantParams{OAuthClientID: &client.ID},
+	)
+	require.NoError(ts.T(), err)
+	rt0 := initialTokens.RefreshToken
+	require.NotEmpty(ts.T(), rt0)
+
+	callRefresh := func(refreshToken string) (map[string]interface{}, error) {
+		form := url.Values{}
+		form.Set("grant_type", GrantTypeRefreshToken)
+		form.Set("refresh_token", refreshToken)
+
+		req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(shared.WithOAuthServerClient(req.Context(), client))
+		w := httptest.NewRecorder()
+
+		err := ts.Server.OAuthToken(w, req)
+		if err != nil {
+			return nil, err
+		}
+		require.Equal(ts.T(), http.StatusOK, w.Code)
+		var body map[string]interface{}
+		require.NoError(ts.T(), json.Unmarshal(w.Body.Bytes(), &body))
+		return body, nil
+	}
+
+	// Exchange rt0 once -> returns new access_token and rt1
+	resp1, err := callRefresh(rt0)
+	require.NoError(ts.T(), err)
+	rt1, ok := resp1["refresh_token"].(string)
+	require.True(ts.T(), ok)
+	require.NotEmpty(ts.T(), rt1)
+
+	// 25 seconds later (past 10s reuse interval), replay rt0 -> must fail with invalid_grant
+	clock = clock.Add(25 * time.Second)
+	_, err = callRefresh(rt0)
+	require.Error(ts.T(), err)
+	var oauthErr *apierrors.OAuthError
+	require.ErrorAs(ts.T(), err, &oauthErr)
+	assert.Equal(ts.T(), "invalid_grant", oauthErr.Err)
+
+	// Token family is revoked, so rt1 must also be rejected with invalid_grant
+	_, err = callRefresh(rt1)
+	require.Error(ts.T(), err)
+	oauthErr = nil
+	require.ErrorAs(ts.T(), err, &oauthErr)
+	assert.Equal(ts.T(), "invalid_grant", oauthErr.Err)
 }
