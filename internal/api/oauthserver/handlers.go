@@ -228,12 +228,31 @@ func (s *Server) OAuthServerClientRegenerateSecret(w http.ResponseWriter, r *htt
 	return shared.SendJSON(w, http.StatusOK, response)
 }
 
+// OAuthServerClientCursorListResponse is the response for listing OAuth
+// clients with cursor pagination (API version 2026-12-15 and later).
+type OAuthServerClientCursorListResponse struct {
+	Clients    []OAuthServerClientResponse      `json:"clients"`
+	Pagination *shared.CursorPaginationResponse `json:"pagination"`
+}
+
 // OAuthServerClientList handles GET /admin/oauth/clients
+//
+// Requests that send an X-Supabase-Api-Version header of 2026-12-15 or later
+// get a cursor-paginated response. All other requests get the full,
+// unpaginated list.
 func (s *Server) OAuthServerClientList(w http.ResponseWriter, r *http.Request) error {
+	// An unparseable version header falls back to the initial version, the
+	// same as the error handling in package api.
+	apiVersion, _ := shared.DetermineClosestAPIVersion(r.Header.Get(shared.APIVersionHeaderName))
+	if apiVersion.Compare(shared.APIVersion20261215) >= 0 {
+		return s.oauthServerClientListKeyset(w, r, apiVersion)
+	}
+
 	ctx := r.Context()
 	db := s.db.WithContext(ctx)
 
-	// TODO(cemal) :: Add pagination, check the `/admin/users` endpoint for reference
+	// Requests without API version 2026-12-15 or later still receive every
+	// client. Use oauthServerClientListKeyset for paginated results.
 	var clients []models.OAuthServerClient
 	if err := db.Q().Where("deleted_at is null").Order("created_at desc").All(&clients); err != nil {
 		return apierrors.NewInternalServerError("Error listing OAuth clients").WithInternalError(err)
@@ -249,6 +268,51 @@ func (s *Server) OAuthServerClientList(w http.ResponseWriter, r *http.Request) e
 	}
 
 	return shared.SendJSON(w, http.StatusOK, response)
+}
+
+// oauthServerClientListKeyset serves the OAuth client list with cursor-based
+// pagination: no COUNT(*) and no OFFSET. It fetches Limit+1 rows to detect
+// whether another page exists, trims to Limit, and emits the next cursor via
+// both the response body and a Link: rel="next" header.
+func (s *Server) oauthServerClientListKeyset(w http.ResponseWriter, r *http.Request, apiVersion shared.APIVersion) error {
+	ctx := r.Context()
+	db := s.db.WithContext(ctx)
+
+	p, err := shared.ParseKeysetParams(r)
+	if err != nil {
+		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Bad Pagination Parameters: %v", err).WithInternalError(err)
+	}
+
+	clients, err := models.FindOAuthServerClientsKeyset(db, p)
+	if err != nil {
+		return apierrors.NewInternalServerError("Error listing OAuth clients").WithInternalError(err)
+	}
+
+	hasMore := uint64(len(clients)) > p.Limit
+	var nextCursor *shared.Cursor
+	if hasMore {
+		clients = clients[:p.Limit]
+		last := clients[len(clients)-1]
+		nextCursor = &shared.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+
+	shared.AddKeysetPaginationHeaders(w, r, nextCursor)
+	w.Header().Set(shared.APIVersionHeaderName, shared.FormatAPIVersion(apiVersion))
+
+	responses := make([]OAuthServerClientResponse, len(clients))
+	for i := range clients {
+		responses[i] = *oauthServerClientToResponse(&clients[i])
+	}
+
+	pagination := &shared.CursorPaginationResponse{HasMore: hasMore}
+	if nextCursor != nil {
+		pagination.NextCursor = nextCursor.String()
+	}
+
+	return shared.SendJSON(w, http.StatusOK, OAuthServerClientCursorListResponse{
+		Clients:    responses,
+		Pagination: pagination,
+	})
 }
 
 // OAuthTokenParams represents the parameters for the OAuth token endpoint

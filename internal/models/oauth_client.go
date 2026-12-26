@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -252,4 +253,40 @@ func UpdateOAuthServerClient(tx *storage.Connection, client *OAuthServerClient) 
 
 	client.UpdatedAt = time.Now()
 	return tx.Update(client)
+}
+
+// FindOAuthServerClientsKeyset lists non-deleted OAuth clients, newest first,
+// using keyset (cursor-based) pagination. It issues no COUNT(*) and no OFFSET:
+// it resumes from the cursor in p.After (if any) and fetches p.Limit+1 rows so
+// the caller can detect whether another page exists.
+//
+// Ordering is (created_at desc, id desc). The id tiebreaker is required because
+// created_at is not unique; without it a page boundary inside a same-timestamp
+// group would skip or duplicate rows. The row-value comparison lets Postgres
+// seek straight to the cursor using oauth_clients_created_at_id_idx.
+func FindOAuthServerClientsKeyset(tx *storage.Connection, p *KeysetPagination) ([]OAuthServerClient, error) {
+	clients := []OAuthServerClient{}
+	q := tx.Q().Where("deleted_at is null")
+
+	if p != nil && p.After != nil {
+		q = q.Where("(created_at, id) < (?, ?)", p.After.CreatedAt, p.After.ID)
+	}
+
+	q = q.Order("created_at desc").Order("id desc")
+
+	if p != nil {
+		limit := p.Limit
+		// callers cap the page size well below this; the guard keeps the +1
+		// below from overflowing if one ever doesn't
+		if limit > math.MaxInt-1 {
+			limit = math.MaxInt - 1
+		}
+		q = q.Limit(int(limit + 1)) // #nosec G115 -- bounded above
+	}
+
+	if err := q.All(&clients); err != nil {
+		return nil, err
+	}
+
+	return clients, nil
 }
