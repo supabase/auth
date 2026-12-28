@@ -262,6 +262,52 @@ func TestSAMLConfigurationValidateNextKey(t *testing.T) {
 	}
 }
 
+func TestSAMLConfigurationCertificateHost(t *testing.T) {
+	const apiExternalURL = "https://projectref.supabase.co"
+
+	examples := []struct {
+		desc            string
+		samlExternalURL string
+		host            string
+	}{
+		{
+			desc: "API external URL when SAML external URL is not set",
+			host: "projectref.supabase.co",
+		},
+		{
+			desc:            "SAML external URL when set",
+			samlExternalURL: "https://auth.example.com:8443/auth/v1",
+			host:            "auth.example.com",
+		},
+	}
+
+	for _, example := range examples {
+		t.Run(example.desc, func(t *testing.T) {
+			c := &SAMLConfiguration{
+				Enabled:        true,
+				PrivateKey:     validPrivateKey,
+				PrivateKeyNext: validPrivateKeyNext,
+				ExternalURL:    example.samlExternalURL,
+			}
+			require.NoError(t, c.PopulateFields(apiExternalURL))
+
+			for _, cert := range []*x509.Certificate{c.Certificate, c.CertificateNext} {
+				require.Equal(t, []string{"_samlsp." + example.host}, cert.DNSNames)
+				require.Equal(t, "SAML 2.0 Certificate for "+example.host, cert.Subject.CommonName)
+			}
+		})
+	}
+
+	t.Run("invalid SAML external URL", func(t *testing.T) {
+		c := &SAMLConfiguration{
+			Enabled:     true,
+			PrivateKey:  validPrivateKey,
+			ExternalURL: "\n",
+		}
+		require.ErrorContains(t, c.PopulateFields(apiExternalURL), "check SAML_EXTERNAL_URL")
+	})
+}
+
 func TestSAMLConfigurationDeterministicCertificate(t *testing.T) {
 	a := &SAMLConfiguration{
 		Enabled:    true,

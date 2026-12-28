@@ -98,7 +98,8 @@ func (c *SAMLConfiguration) Validate() error {
 }
 
 // PopulateFields fills the configuration details based off the provided
-// parameters.
+// parameters. The certificate is issued for the host of c.ExternalURL, falling
+// back to externalURL when it is not set.
 func (c *SAMLConfiguration) PopulateFields(externalURL string) error {
 	certTemplate, err := c.populateFields(externalURL)
 	if err != nil {
@@ -139,9 +140,15 @@ func (c *SAMLConfiguration) populateFields(externalURL string) (*x509.Certificat
 	c.RSAPrivateKey = privateKey
 	c.RSAPublicKey = privateKey.Public().(*rsa.PublicKey)
 
+	// Matches the URL precedence of the SAML service provider.
+	envName := "API_EXTERNAL_URL"
+	if c.ExternalURL != "" {
+		externalURL, envName = c.ExternalURL, "SAML_EXTERNAL_URL"
+	}
+
 	parsedURL, err := url.ParseRequestURI(externalURL)
 	if err != nil {
-		return nil, fmt.Errorf("saml: unable to parse external URL for SAML, check API_EXTERNAL_URL: %w", err)
+		return nil, fmt.Errorf("saml: unable to parse external URL for SAML, check %s: %w", envName, err)
 	}
 
 	host := ""
