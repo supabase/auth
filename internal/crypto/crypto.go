@@ -11,27 +11,34 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/hkdf"
 )
 
-// GenerateOtp generates a random n digit otp
-func GenerateOtp(digits int) string {
-	return generateOtp(rand.Reader, digits)
+// GenerateOtp generates a random otp of the given length, drawing from the
+// characters in characterSet.
+func GenerateOtp(length int, characterSet string) string {
+	return generateOtp(rand.Reader, length, characterSet)
 }
 
-func generateOtp(r io.Reader, digits int) string {
-	// Use big.Int as 10^digits overflows int64 above 18 digits.
-	upper := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil)
+func generateOtp(r io.Reader, length int, characterSet string) string {
+	characters := []rune(characterSet)
+	base := big.NewInt(int64(len(characters)))
+
+	// Draw a single number covering every possible otp, then write it in the
+	// base of the character set. Use big.Int as it can overflow int64.
+	upper := new(big.Int).Exp(base, big.NewInt(int64(length)), nil)
 	val := must(rand.Int(r, upper))
 
-	// adds a variable zero-padding to the left to ensure otp is uniformly random
-	expr := "%0" + strconv.Itoa(digits) + "v"
-	otp := fmt.Sprintf(expr, val.String())
+	otp := make([]rune, length)
+	digit := new(big.Int)
+	for i := length - 1; i >= 0; i-- {
+		val.DivMod(val, base, digit)
+		otp[i] = characters[digit.Int64()]
+	}
 
-	return otp
+	return string(otp)
 }
 
 func GenerateTokenHash(emailOrPhone, otp string) string {
