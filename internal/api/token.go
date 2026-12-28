@@ -314,7 +314,6 @@ func (a *API) PKCE(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	} else if err != nil {
 		return err
 	}
-	grantParams.Provider = flowState.ProviderType
 	if flowState.IsExpired(a.config.External.FlowStateExpiryDuration) {
 		return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeFlowStateExpired, "invalid flow state, flow state has expired")
 	}
@@ -333,6 +332,9 @@ func (a *API) PKCE(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 		authMethod, err := models.ParseAuthenticationMethod(flowState.AuthenticationMethod)
 		if err != nil {
 			return err
+		}
+		if authMethod != models.OAuth {
+			grantParams.Provider = flowState.ProviderType
 		}
 		if terr := models.NewAuditLogEntry(config.AuditLog, r, tx, user, models.LoginAction, "", map[string]interface{}{
 			"provider_type": flowState.ProviderType,
