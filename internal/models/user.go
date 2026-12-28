@@ -224,38 +224,50 @@ func (u *User) GetPhone() string {
 	return string(u.Phone)
 }
 
+// updateMetaDataColumn locks the user row, reloads the target metadata column,
+// merges updates into it (removing keys with nil values), and writes it back.
+// Re-reading under FOR NO KEY UPDATE prevents concurrent requests from
+// overwriting each other's keys when the caller holds a stale User snapshot.
+func (u *User) updateMetaDataColumn(tx *storage.Connection, column string, target *JSONMap, updates map[string]interface{}) error {
+	var current struct {
+		Meta JSONMap `db:"meta"`
+	}
+	base := *target
+	err := tx.RawQuery(
+		"SELECT "+column+" AS meta FROM "+u.TableName()+" WHERE id = ? FOR NO KEY UPDATE",
+		u.ID,
+	).First(&current)
+	if err == nil {
+		base = current.Meta
+	} else if errors.Cause(err) != sql.ErrNoRows {
+		return err
+	}
+
+	merged := make(JSONMap, len(base)+len(updates))
+	for key, value := range base {
+		merged[key] = value
+	}
+	for key, value := range updates {
+		if value != nil {
+			merged[key] = value
+		} else {
+			delete(merged, key)
+		}
+	}
+	*target = merged
+	return tx.UpdateOnly(u, column)
+}
+
 // UpdateUserMetaData sets all user data from a map of updates,
 // ensuring that it doesn't override attributes that are not
 // in the provided map.
 func (u *User) UpdateUserMetaData(tx *storage.Connection, updates map[string]interface{}) error {
-	if u.UserMetaData == nil {
-		u.UserMetaData = updates
-	} else {
-		for key, value := range updates {
-			if value != nil {
-				u.UserMetaData[key] = value
-			} else {
-				delete(u.UserMetaData, key)
-			}
-		}
-	}
-	return tx.UpdateOnly(u, "raw_user_meta_data")
+	return u.updateMetaDataColumn(tx, "raw_user_meta_data", &u.UserMetaData, updates)
 }
 
 // UpdateAppMetaData updates all app data from a map of updates
 func (u *User) UpdateAppMetaData(tx *storage.Connection, updates map[string]interface{}) error {
-	if u.AppMetaData == nil {
-		u.AppMetaData = updates
-	} else {
-		for key, value := range updates {
-			if value != nil {
-				u.AppMetaData[key] = value
-			} else {
-				delete(u.AppMetaData, key)
-			}
-		}
-	}
-	return tx.UpdateOnly(u, "raw_app_meta_data")
+	return u.updateMetaDataColumn(tx, "raw_app_meta_data", &u.AppMetaData, updates)
 }
 
 // UpdateAppMetaDataProviders updates the provider field in AppMetaData column
@@ -1091,7 +1103,10 @@ func (u *User) RemoveUnconfirmedIdentities(tx *storage.Connection, identity *Ide
 	// user is unconfirmed so existing user_metadata should be overwritten
 	// to use the current identity metadata
 	u.UserMetaData = identity.IdentityData
-	if terr := u.UpdateUserMetaData(tx, u.UserMetaData); terr != nil {
+	if u.UserMetaData == nil {
+		u.UserMetaData = JSONMap{}
+	}
+	if terr := tx.UpdateOnly(u, "raw_user_meta_data"); terr != nil {
 		return terr
 	}
 
