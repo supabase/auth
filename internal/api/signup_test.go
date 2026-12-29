@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/supabase/auth/internal/api/provider"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/models"
 )
@@ -261,6 +262,137 @@ func (ts *SignupTestSuite) TestSignupRequestBodyTooLarge() {
 	var data map[string]interface{}
 	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&data))
 	require.Equal(ts.T(), "request_entity_too_large", data["error_code"])
+}
+
+// TestSignupDataCannotSetIdentityClaims checks that the claims the server
+// asserts on an identity never come from the client's signup data.
+func (ts *SignupTestSuite) TestSignupDataCannotSetIdentityClaims() {
+	phoneEnabled, smsAutoconfirm := ts.Config.External.Phone.Enabled, ts.Config.Sms.Autoconfirm
+	ts.Config.External.Phone.Enabled = true
+	ts.Config.Sms.Autoconfirm = true
+	defer func() {
+		ts.Config.External.Phone.Enabled = phoneEnabled
+		ts.Config.Sms.Autoconfirm = smsAutoconfirm
+	}()
+
+	const claimedEmail = "user-b@example.com"
+
+	cases := []struct {
+		desc string
+		body map[string]any
+		// identityEmail is the email the server asserted, if any
+		identityEmail string
+		// userMetaData is what still has to reach user_metadata
+		userMetaData map[string]any
+	}{
+		{
+			desc: "phone signup",
+			body: map[string]any{
+				"phone":    "1234567890",
+				"password": "testpassword",
+				"data": map[string]any{
+					"sub":            "client-chosen",
+					"email":          claimedEmail,
+					"email_verified": true,
+					"phone":          "19998887777",
+					"phone_verified": true,
+					"full_name":      "Mallory",
+				},
+			},
+			userMetaData: map[string]any{
+				"email":     claimedEmail,
+				"phone":     "19998887777",
+				"full_name": "Mallory",
+			},
+		},
+		{
+			desc: "phone signup with an email that is not a string",
+			body: map[string]any{
+				"phone":    "1234567891",
+				"password": "testpassword",
+				"data":     map[string]any{"email": 123},
+			},
+			userMetaData: map[string]any{"email": 123.0},
+		},
+		{
+			desc: "email signup",
+			body: map[string]any{
+				"email":    "test@example.com",
+				"password": "testpassword",
+				"data": map[string]any{
+					"email":     claimedEmail,
+					"phone":     "19998887777",
+					"full_name": "Mallory",
+				},
+			},
+			identityEmail: "test@example.com",
+			userMetaData: map[string]any{
+				"email":     "test@example.com",
+				"phone":     "19998887777",
+				"full_name": "Mallory",
+			},
+		},
+	}
+
+	for _, c := range cases {
+		ts.Run(c.desc, func() {
+			var buffer bytes.Buffer
+			require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(c.body))
+			req := httptest.NewRequest(http.MethodPost, "/signup", &buffer)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			ts.API.handler.ServeHTTP(w, req)
+			require.Equal(ts.T(), http.StatusOK, w.Code, w.Body.String())
+
+			// the identity in the response is the one that was stored
+			var resp map[string]any
+			require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&resp))
+			if tokenUser, ok := resp["user"].(map[string]any); ok {
+				resp = tokenUser
+			}
+			respIdentities, _ := resp["identities"].([]any)
+			require.Len(ts.T(), respIdentities, 1)
+			respIdentityData, _ := respIdentities[0].(map[string]any)["identity_data"].(map[string]any)
+			require.NotContains(ts.T(), respIdentityData, "phone")
+			if c.identityEmail == "" {
+				require.NotContains(ts.T(), respIdentityData, "email")
+			} else {
+				require.Equal(ts.T(), c.identityEmail, respIdentityData["email"])
+			}
+
+			var user *models.User
+			var err error
+			if phone, ok := c.body["phone"].(string); ok {
+				user, err = models.FindUserByPhoneAndAudience(ts.API.db, phone, ts.Config.JWT.Aud)
+			} else {
+				user, err = models.FindUserByEmailAndAudience(ts.API.db, c.body["email"].(string), ts.Config.JWT.Aud)
+			}
+			require.NoError(ts.T(), err)
+			require.Len(ts.T(), user.Identities, 1)
+			identity := user.Identities[0]
+
+			require.Equal(ts.T(), c.identityEmail, identity.GetEmail())
+			require.Equal(ts.T(), user.ID.String(), identity.IdentityData["sub"])
+			require.Equal(ts.T(), false, identity.IdentityData["email_verified"])
+			require.Equal(ts.T(), false, identity.IdentityData["phone_verified"])
+			require.NotContains(ts.T(), identity.IdentityData, "phone")
+			if c.identityEmail == "" {
+				require.NotContains(ts.T(), identity.IdentityData, "email")
+			} else {
+				require.Equal(ts.T(), c.identityEmail, identity.IdentityData["email"])
+			}
+
+			for k, v := range c.userMetaData {
+				require.Equal(ts.T(), v, user.UserMetaData[k], "user_metadata %q", k)
+			}
+
+			decision, err := models.DetermineAccountLinking(ts.API.db, ts.Config, []provider.Email{
+				{Email: claimedEmail, Verified: true, Primary: true},
+			}, ts.Config.JWT.Aud, "google", "google-sub")
+			require.NoError(ts.T(), err)
+			require.Equal(ts.T(), models.CreateAccount, decision.Decision)
+		})
+	}
 }
 
 type partialConfirmSms struct{ otps []string }

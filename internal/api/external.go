@@ -436,7 +436,7 @@ func (a *API) createAccountFromExternalIdentity(tx *storage.Connection, r *http.
 		// combination, phone or oauth identities. These identities
 		// need to be removed when a new oauth identity is being added
 		// to prevent pre-account takeover attacks from happening.
-		if terr = user.RemoveUnconfirmedIdentities(tx, identity); terr != nil {
+		if terr = user.RemoveUnconfirmedIdentities(tx, identity, identity.IdentityData); terr != nil {
 			return 0, nil, apierrors.NewInternalServerError("Error updating user").WithInternalError(terr)
 		}
 		if decision.CandidateEmail.Verified || config.Mailer.Autoconfirm {
@@ -543,7 +543,7 @@ func (a *API) processInvite(r *http.Request, tx *storage.Connection, userData *p
 	// confirmed their email or phone, they are unaware that a
 	// potentially malicious door exists into their account; thus
 	// the password and phone needs to be removed.
-	if err := user.RemoveUnconfirmedIdentities(tx, identity); err != nil {
+	if err := user.RemoveUnconfirmedIdentities(tx, identity, identity.IdentityData); err != nil {
 		return nil, apierrors.NewInternalServerError("Error updating user").WithInternalError(err)
 	}
 
