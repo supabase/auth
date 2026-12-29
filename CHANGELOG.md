@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.201.0](https://github.com/supabase/auth/compare/v2.200.0...v2.201.0) (2026-12-29)
+
+
+### Features
+
+* add GOTRUE_OTP_CHARACTER_SET to choose OTP characters ([#3026](https://github.com/supabase/auth/issues/3026)) ([bd9b93f](https://github.com/supabase/auth/commit/bd9b93fdcfbe698e85298c3d2ffd4b108d7cecaa))
+* add GOTRUE_SAML_CERTIFICATE_HOST to set the SAML certificate host ([#3027](https://github.com/supabase/auth/issues/3027)) ([e601fe0](https://github.com/supabase/auth/commit/e601fe0264f233d53ae67eef336eacbf019247e1))
+* allow OTP lengths up to 64 digits ([#3025](https://github.com/supabase/auth/issues/3025)) ([59ac1a4](https://github.com/supabase/auth/commit/59ac1a40e42d1c3bad4320bd369c53ec3a960789))
+
+
+### Bug Fixes
+
+* **signup:** keep client data out of reserved identity claims ([#3030](https://github.com/supabase/auth/issues/3030)) ([964d261](https://github.com/supabase/auth/commit/964d261dd9ccb21c034ef35111b1ab31203c0b94))
+* upgrade pop to v6.4.1 and pgx to v5 ([#3022](https://github.com/supabase/auth/issues/3022)) ([513f514](https://github.com/supabase/auth/commit/513f51435e080d9c41b2844ff1ed007a2b198192))
+
 ## [2.200.0](https://github.com/supabase/auth/compare/v2.199.0...v2.200.0) (2026-12-16)
 
 
