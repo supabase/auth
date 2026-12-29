@@ -1143,6 +1143,8 @@ func (u *User) SoftDeleteUser(tx *storage.Connection) error {
 	// set deleted_at time
 	now := time.Now()
 	u.DeletedAt = &now
+	u.UserMetaData = JSONMap{}
+	u.AppMetaData = JSONMap{}
 
 	if err := tx.UpdateOnly(
 		u,
@@ -1156,32 +1158,14 @@ func (u *User) SoftDeleteUser(tx *storage.Connection) error {
 		"email_change_token_current",
 		"email_change_token_new",
 		"phone_change_token",
+		"raw_user_meta_data",
+		"raw_app_meta_data",
 		"deleted_at",
 	); err != nil {
 		return err
 	}
 
 	if err := ClearAllOneTimeTokensForUser(tx, u.ID); err != nil {
-		return err
-	}
-
-	// set raw_user_meta_data to {}
-	userMetaDataUpdates := map[string]interface{}{}
-	for k := range u.UserMetaData {
-		userMetaDataUpdates[k] = nil
-	}
-
-	if err := u.UpdateUserMetaData(tx, userMetaDataUpdates); err != nil {
-		return err
-	}
-
-	// set raw_app_meta_data to {}
-	appMetaDataUpdates := map[string]interface{}{}
-	for k := range u.AppMetaData {
-		appMetaDataUpdates[k] = nil
-	}
-
-	if err := u.UpdateAppMetaData(tx, appMetaDataUpdates); err != nil {
 		return err
 	}
 
