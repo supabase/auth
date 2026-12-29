@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gobwas/glob"
 	"github.com/golang-jwt/jwt/v5"
@@ -22,12 +23,19 @@ import (
 )
 
 const defaultMinPasswordLength int = 6
+
+// defaultOtpCharacterSet is used to generate OTPs when none is configured.
+// minOtpCharacterSetSize keeps a custom set from being easier to guess than it.
+const (
+	defaultOtpCharacterSet = "0123456789"
+	minOtpCharacterSetSize = 10
+)
 const defaultChallengeExpiryDuration float64 = 300
 const defaultFactorExpiryDuration time.Duration = 300 * time.Second
 const defaultFlowStateExpiryDuration time.Duration = 300 * time.Second
 
-// minOtpLength and maxOtpLength bound the configurable number of digits in an
-// OTP. Lengths outside of this range fall back to 6.
+// minOtpLength and maxOtpLength bound the configurable number of characters in
+// an OTP. Lengths outside of this range fall back to 6.
 const (
 	minOtpLength = 6
 	maxOtpLength = 64
@@ -525,6 +533,7 @@ type GlobalConfiguration struct {
 	Mailer          MailerConfiguration      `json:"mailer"`
 	Sms             SmsProviderConfiguration `json:"sms"`
 	DisableSignup   bool                     `json:"disable_signup" split_words:"true"`
+	OtpCharacterSet string                   `json:"otp_character_set" split_words:"true"`
 	Hook            HookConfiguration        `json:"hook" split_words:"true"`
 	Security        SecurityConfiguration    `json:"security"`
 	Sessions        SessionsConfiguration    `json:"sessions"`
@@ -1313,6 +1322,14 @@ func (config *GlobalConfiguration) ApplyDefaults() error {
 		}
 	}
 
+	if config.OtpCharacterSet == "" {
+		config.OtpCharacterSet = defaultOtpCharacterSet
+	}
+	// invalid UTF-8 is left as is for Validate to reject
+	if utf8.ValidString(config.OtpCharacterSet) {
+		config.OtpCharacterSet = uniqueCharacters(config.OtpCharacterSet)
+	}
+
 	if config.Password.MinLength < defaultMinPasswordLength {
 		config.Password.MinLength = defaultMinPasswordLength
 	}
@@ -1395,7 +1412,41 @@ func (config *GlobalConfiguration) applyDefaultsJWTPrivateKey(privKey jwk.Key) e
 }
 
 // Validate validates all of configuration.
+// uniqueCharacters drops repeated characters, keeping the first occurrence of
+// each. A repeated character would otherwise appear in OTPs more often.
+func uniqueCharacters(characters string) string {
+	seen := make(map[rune]bool)
+	return strings.Map(func(r rune) rune {
+		if seen[r] {
+			return -1
+		}
+		seen[r] = true
+		return r
+	}, characters)
+}
+
+func validateOtpCharacterSet(characterSet string) error {
+	// an empty set is replaced by the default in ApplyDefaults
+	if characterSet == "" {
+		return nil
+	}
+
+	if !utf8.ValidString(characterSet) {
+		return errors.New("conf: OTP character set must be valid UTF-8")
+	}
+
+	if utf8.RuneCountInString(uniqueCharacters(characterSet)) < minOtpCharacterSetSize {
+		return fmt.Errorf("conf: OTP character set must have at least %d unique characters", minOtpCharacterSetSize)
+	}
+
+	return nil
+}
+
 func (c *GlobalConfiguration) Validate() error {
+	if err := validateOtpCharacterSet(c.OtpCharacterSet); err != nil {
+		return err
+	}
+
 	validatables := []interface {
 		Validate() error
 	}{

@@ -1338,6 +1338,24 @@ func TestApplyDefaultsOtpLength(t *testing.T) {
 	}
 }
 
+func TestOtpCharacterSet(t *testing.T) {
+	cfg := &GlobalConfiguration{}
+	cfg.JWT.Secret = "a-jwt-secret-for-tests-only"
+	require.NoError(t, cfg.ApplyDefaults())
+	require.Equal(t, "0123456789", cfg.OtpCharacterSet)
+
+	for _, valid := range []string{"", "0123456789", "01234567890", "!@#$%^&*()", "αβγδεζηθικ"} {
+		require.NoError(t, validateOtpCharacterSet(valid), valid)
+	}
+	for _, invalid := range []string{"012345678", "0123456788", "αβγδε", "012345678\xff"} {
+		require.Error(t, validateOtpCharacterSet(invalid), invalid)
+	}
+
+	cfg.OtpCharacterSet = "00112233445566778899ααβ"
+	require.NoError(t, cfg.ApplyDefaults())
+	require.Equal(t, "0123456789αβ", cfg.OtpCharacterSet)
+}
+
 func TestUnsetJWTDefaultGroupName(t *testing.T) {
 	unset := JWTConfiguration{}
 	require.Equal(t, "", unset.DefaultGroupName)
