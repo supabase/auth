@@ -88,6 +88,47 @@ func (ts *UserTestSuite) TestUpdateUserMetadata() {
 	require.Equal(ts.T(), nil, u.UserMetaData["foo"])
 }
 
+func (ts *UserTestSuite) TestUpdateMetaDataPreservesConcurrentUpdates() {
+	u := ts.createUser()
+	require.NoError(ts.T(), u.UpdateUserMetaData(ts.db, map[string]interface{}{"initial": true}))
+	require.NoError(ts.T(), u.UpdateAppMetaData(ts.db, map[string]interface{}{"initial": true}))
+
+	staleA, err := FindUserByID(ts.db, u.ID)
+	require.NoError(ts.T(), err)
+	staleB, err := FindUserByID(ts.db, u.ID)
+	require.NoError(ts.T(), err)
+
+	require.NoError(ts.T(), staleA.UpdateUserMetaData(ts.db, map[string]interface{}{"a": 1}))
+	require.NoError(ts.T(), staleB.UpdateUserMetaData(ts.db, map[string]interface{}{"b": 2}))
+
+	reloaded, err := FindUserByID(ts.db, u.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), JSONMap{"initial": true, "a": float64(1), "b": float64(2)}, reloaded.UserMetaData)
+
+	require.NoError(ts.T(), staleA.UpdateAppMetaData(ts.db, map[string]interface{}{"x": 1}))
+	require.NoError(ts.T(), staleB.UpdateAppMetaData(ts.db, map[string]interface{}{"y": 2}))
+
+	reloaded, err = FindUserByID(ts.db, u.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), JSONMap{"initial": true, "x": float64(1), "y": float64(2)}, reloaded.AppMetaData)
+}
+
+func (ts *UserTestSuite) TestSoftDeleteUserClearsConcurrentMetaData() {
+	u := ts.createUser()
+	stale, err := FindUserByID(ts.db, u.ID)
+	require.NoError(ts.T(), err)
+
+	require.NoError(ts.T(), u.UpdateUserMetaData(ts.db, map[string]interface{}{"added": "later"}))
+	require.NoError(ts.T(), u.UpdateAppMetaData(ts.db, map[string]interface{}{"role": "admin"}))
+
+	require.NoError(ts.T(), stale.SoftDeleteUser(ts.db))
+
+	reloaded, err := FindUserByID(ts.db, u.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), JSONMap{}, reloaded.UserMetaData)
+	require.Equal(ts.T(), JSONMap{}, reloaded.AppMetaData)
+}
+
 func (ts *UserTestSuite) TestFindUserByConfirmationToken() {
 	u := ts.createUser()
 	tokenHash := "test_confirmation_token"
