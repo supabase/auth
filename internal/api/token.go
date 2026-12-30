@@ -306,11 +306,14 @@ func (a *API) PKCE(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	}
 
 	flowState, err := models.FindFlowStateByAuthCode(db, params.AuthCode)
-	// Sanity check in case user ID was not set properly
-	if models.IsNotFoundError(err) || flowState.UserID == nil {
+	if models.IsNotFoundError(err) {
 		return apierrors.NewNotFoundError(apierrors.ErrorCodeFlowStateNotFound, "invalid flow state, no valid flow state found")
 	} else if err != nil {
-		return err
+		return apierrors.NewInternalServerError("Database error loading flow state").WithInternalError(err)
+	}
+	// Sanity check in case user ID was not set properly
+	if flowState.UserID == nil {
+		return apierrors.NewNotFoundError(apierrors.ErrorCodeFlowStateNotFound, "invalid flow state, no valid flow state found")
 	}
 	if flowState.IsExpired(a.config.External.FlowStateExpiryDuration) {
 		return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeFlowStateExpired, "invalid flow state, flow state has expired")
