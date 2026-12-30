@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewjam/saml"
@@ -183,18 +187,32 @@ func parseSAMLMetadata(rawMetadata []byte) (*saml.EntityDescriptor, error) {
 	return metadata, nil
 }
 
+// samlMetadataFetchTimeout bounds a single metadata fetch. It matches the
+// timeout used for OIDC discovery fetches in
+// utilities.FetchURLWithTimeout.
+var samlMetadataFetchTimeout = 10 * time.Second
+
+// maxSAMLMetadataSize caps the metadata document size. Real single-IdP
+// metadata is far smaller; the cap only stops unbounded reads from a slow
+// or hostile metadata endpoint.
+const maxSAMLMetadataSize = 5 * 1024 * 1024 // 5 MiB
+
 func fetchSAMLMetadata(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, apierrors.NewInternalServerError("Unable to create a request to metadata_url").WithInternalError(err)
 	}
 
-	req = req.WithContext(ctx)
-
 	req.Header.Set("Accept", "application/xml;charset=UTF-8")
 	req.Header.Set("Accept-Charset", "UTF-8")
+	// Explicitly request gzip so the transport leaves the encoded body and
+	// Content-Length intact. Otherwise it decompresses the body automatically.
+	req.Header.Set("Accept-Encoding", "gzip")
 
-	resp, err := http.DefaultClient.Do(req)
+	fetchCtx, cancel := context.WithTimeout(ctx, samlMetadataFetchTimeout)
+	defer cancel()
+
+	resp, err := http.DefaultClient.Do(req.WithContext(fetchCtx))
 	if err != nil {
 		return nil, err
 	}
@@ -204,11 +222,43 @@ func fetchSAMLMetadata(ctx context.Context, url string) ([]byte, error) {
 		return nil, apierrors.NewBadRequestError(apierrors.ErrorCodeSAMLMetadataFetchFailed, "HTTP %v error fetching SAML Metadata from URL '%s'", resp.StatusCode, url)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	// Bound the encoded body first, and verify its declared length before
+	// decompressing it.
+	if resp.ContentLength > maxSAMLMetadataSize {
+		return nil, apierrors.NewBadRequestError(apierrors.ErrorCodeSAMLMetadataFetchFailed, "SAML Metadata from URL '%s' exceeds the maximum size of %d bytes", url, maxSAMLMetadataSize).WithInternalError(fmt.Errorf("metadata Content-Length %d larger than %d bytes", resp.ContentLength, maxSAMLMetadataSize))
+	}
+
+	data, err := readSAMLMetadataBody(resp.Body, url)
 	if err != nil {
 		return nil, err
 	}
 
+	if !resp.Uncompressed && resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
+		return nil, apierrors.NewBadRequestError(apierrors.ErrorCodeSAMLMetadataFetchFailed, "SAML Metadata from URL '%s' has mismatched Content-Length", url).WithInternalError(fmt.Errorf("metadata Content-Length %d but read %d bytes", resp.ContentLength, len(data)))
+	}
+
+	// A small gzip body can expand beyond the limit. Bound the decoded body
+	// as well.
+	if !resp.Uncompressed && strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		reader, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		defer utilities.SafeClose(reader)
+		return readSAMLMetadataBody(reader, url)
+	}
+
+	return data, nil
+}
+
+func readSAMLMetadataBody(reader io.Reader, url string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, maxSAMLMetadataSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSAMLMetadataSize {
+		return nil, apierrors.NewBadRequestError(apierrors.ErrorCodeSAMLMetadataFetchFailed, "SAML Metadata from URL '%s' exceeds the maximum size of %d bytes", url, maxSAMLMetadataSize).WithInternalError(fmt.Errorf("metadata response larger than %d bytes", maxSAMLMetadataSize))
+	}
 	return data, nil
 }
 
