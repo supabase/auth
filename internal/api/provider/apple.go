@@ -132,16 +132,21 @@ func (p AppleProvider) RequiresPKCE() bool {
 }
 
 func (p AppleProvider) AuthCodeURL(state string, args ...oauth2.AuthCodeOption) string {
-	opts := make([]oauth2.AuthCodeOption, 0, 1)
+	opts := make([]oauth2.AuthCodeOption, 0, len(args)+1)
 	opts = append(opts, oauth2.SetAuthURLParam("response_mode", "form_post"))
+	opts = append(opts, args...)
+
 	authURL := p.Config.AuthCodeURL(state, opts...)
-	if authURL != "" {
-		if u, err := url.Parse(authURL); err != nil {
-			u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%20")
-			authURL = u.String()
-		}
+	if authURL == "" {
+		return authURL
 	}
-	return authURL
+
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return authURL
+	}
+	u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%20")
+	return u.String()
 }
 
 // GetUserData returns the user data fetched from the apple provider
