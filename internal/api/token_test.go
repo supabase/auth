@@ -841,6 +841,86 @@ end; $$ language plpgsql;`,
 	}
 }
 
+func (ts *TokenTestSuite) TestCustomAccessTokenChain() {
+	const hookFunctionsSQL = `
+create or replace function custom_access_token_chain_drop_role(input jsonb)
+returns jsonb as $$
+begin
+    return jsonb_build_object('claims', (input->'claims') - 'role');
+end; $$ language plpgsql;
+
+create or replace function custom_access_token_chain_restore_role(input jsonb)
+returns jsonb as $$
+begin
+    return jsonb_build_object('claims', input->'claims' || jsonb_build_object(
+        'role', 'authenticated',
+        'saw_role', (input->'claims'->'role') is not null));
+end; $$ language plpgsql;`
+	require.NoError(ts.T(), ts.API.db.RawQuery(hookFunctionsSQL).Exec())
+	defer func() {
+		require.NoError(ts.T(), ts.API.db.RawQuery(`
+drop function if exists custom_access_token_chain_drop_role;
+drop function if exists custom_access_token_chain_restore_role;`).Exec())
+	}()
+
+	const prefix = "pg-functions://postgres/auth/custom_access_token_chain_"
+	cases := []struct {
+		desc           string
+		uris           []string
+		expectedStatus int
+	}{
+		{
+			desc:           "Required claims are checked on the output of the last hook",
+			uris:           []string{prefix + "drop_role", prefix + "restore_role"},
+			expectedStatus: http.StatusOK,
+		},
+		{
+			desc:           "The last hook removes a required claim",
+			uris:           []string{prefix + "restore_role", prefix + "drop_role"},
+			expectedStatus: http.StatusInternalServerError,
+		},
+	}
+
+	for _, c := range cases {
+		ts.T().Run(c.desc, func(t *testing.T) {
+			ts.Config.Hook.CustomAccessToken = conf.ExtensibilityPointConfiguration{
+				Enabled: true,
+				URIs:    c.uris,
+			}
+			require.NoError(t, ts.Config.Hook.CustomAccessToken.ValidateExtensibilityPoint())
+			defer func() {
+				ts.Config.Hook.CustomAccessToken = conf.ExtensibilityPointConfiguration{}
+			}()
+
+			var buffer bytes.Buffer
+			require.NoError(t, json.NewEncoder(&buffer).Encode(map[string]interface{}{
+				"refresh_token": ts.RefreshToken.Token,
+			}))
+			req := httptest.NewRequest(http.MethodPost, "http://localhost/token?grant_type=refresh_token", &buffer)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			ts.API.handler.ServeHTTP(w, req)
+			require.Equal(t, c.expectedStatus, w.Code, w.Body.String())
+			if c.expectedStatus != http.StatusOK {
+				return
+			}
+
+			var tokenResponse struct {
+				AccessToken string `json:"access_token"`
+			}
+			require.NoError(t, json.NewDecoder(w.Result().Body).Decode(&tokenResponse))
+			parts := strings.Split(tokenResponse.AccessToken, ".")
+			require.Equal(t, 3, len(parts))
+			payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+			require.NoError(t, err)
+			var claims map[string]interface{}
+			require.NoError(t, json.Unmarshal(payload, &claims))
+			require.Equal(t, "authenticated", claims["role"])
+			require.Equal(t, false, claims["saw_role"])
+		})
+	}
+}
+
 func (ts *TokenTestSuite) TestAllowSelectAuthenticationMethods() {
 
 	companyUser, err := models.NewUser("12345678", "test@company.com", "password", ts.Config.JWT.Aud, nil)
