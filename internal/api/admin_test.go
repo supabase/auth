@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/supabase/auth/internal/api/apierrors"
+	"github.com/supabase/auth/internal/api/shared"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/crypto"
 	"github.com/supabase/auth/internal/models"
@@ -175,9 +176,9 @@ func (ts *AdminTestSuite) TestAdminUsers_SortDesc() {
 }
 
 type adminUsersCursorResponse struct {
-	Users      []*models.User            `json:"users"`
-	Aud        string                    `json:"aud"`
-	Pagination *CursorPaginationResponse `json:"pagination"`
+	Users      []*models.User                   `json:"users"`
+	Aud        string                           `json:"aud"`
+	Pagination *shared.CursorPaginationResponse `json:"pagination"`
 }
 
 // TestAdminUsers_CursorPaginationDisabled ensures that with the flag off the

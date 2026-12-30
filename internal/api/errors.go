@@ -11,6 +11,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/supabase/auth/internal/api/apierrors"
+	"github.com/supabase/auth/internal/api/shared"
 	"github.com/supabase/auth/internal/observability"
 	"github.com/supabase/auth/internal/utilities"
 )
@@ -81,18 +82,18 @@ type HTTPErrorResponse20240101 struct {
 func HandleResponseError(err error, w http.ResponseWriter, r *http.Request) {
 	log := observability.GetLogEntry(r).Entry
 
-	apiVersion, averr := DetermineClosestAPIVersion(r.Header.Get(APIVersionHeaderName))
+	apiVersion, averr := shared.DetermineClosestAPIVersion(r.Header.Get(shared.APIVersionHeaderName))
 	if averr != nil {
-		log.WithError(averr).Warn("Invalid version passed to " + APIVersionHeaderName + " header, defaulting to initial version")
-	} else if apiVersion != APIVersionInitial {
+		log.WithError(averr).Warn("Invalid version passed to " + shared.APIVersionHeaderName + " header, defaulting to initial version")
+	} else if apiVersion != shared.APIVersionInitial {
 		// Echo back the determined API version from the request
-		w.Header().Set(APIVersionHeaderName, FormatAPIVersion(apiVersion))
+		w.Header().Set(shared.APIVersionHeaderName, shared.FormatAPIVersion(apiVersion))
 	}
 
 	handleResponseError(log, apiVersion, err, w, r)
 }
 
-func handleResponseError(log *logrus.Entry, apiVersion APIVersion, err error, w http.ResponseWriter, r *http.Request) {
+func handleResponseError(log *logrus.Entry, apiVersion shared.APIVersion, err error, w http.ResponseWriter, r *http.Request) {
 	switch {
 	case handleResponseErrorWeakPassword(log, apiVersion, err, w, r):
 	case handleResponseErrorHTTP(log, apiVersion, err, w, r):
@@ -103,14 +104,14 @@ func handleResponseError(log *logrus.Entry, apiVersion APIVersion, err error, w 
 	}
 }
 
-func handleResponseErrorWeakPassword(log *logrus.Entry, apiVersion APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
+func handleResponseErrorWeakPassword(log *logrus.Entry, apiVersion shared.APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
 	var e *WeakPasswordError
 	if !errors.As(err, &e) {
 		return false
 	}
 
 	observability.LogEntrySetField(r, "error", e.Error())
-	if apiVersion.Compare(APIVersion20240101) >= 0 {
+	if apiVersion.Compare(shared.APIVersion20240101) >= 0 {
 		var output struct {
 			HTTPErrorResponse20240101
 			Payload struct {
@@ -148,7 +149,7 @@ func handleResponseErrorWeakPassword(log *logrus.Entry, apiVersion APIVersion, e
 	return true
 }
 
-func handleResponseErrorHTTP(log *logrus.Entry, apiVersion APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
+func handleResponseErrorHTTP(log *logrus.Entry, apiVersion shared.APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
 	var e *HTTPError
 	if !errors.As(err, &e) {
 		return false
@@ -163,7 +164,7 @@ func handleResponseErrorHTTP(log *logrus.Entry, apiVersion APIVersion, err error
 		w.Header().Set("x-sb-error-code", e.ErrorCode)
 	}
 
-	if apiVersion.Compare(APIVersion20240101) >= 0 {
+	if apiVersion.Compare(shared.APIVersion20240101) >= 0 {
 		resp := HTTPErrorResponse20240101{
 			Code:    e.ErrorCode,
 			Message: e.Message,
@@ -217,7 +218,7 @@ func handleResponseErrorOAuth(log *logrus.Entry, err error, w http.ResponseWrite
 	return true
 }
 
-func handleResponseErrorCause(log *logrus.Entry, apiVersion APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
+func handleResponseErrorCause(log *logrus.Entry, apiVersion shared.APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
 	e, ok := err.(ErrorCause)
 	if !ok {
 		return false
@@ -227,9 +228,9 @@ func handleResponseErrorCause(log *logrus.Entry, apiVersion APIVersion, err erro
 	return true
 }
 
-func handleResponseErrorDefault(log *logrus.Entry, apiVersion APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
+func handleResponseErrorDefault(log *logrus.Entry, apiVersion shared.APIVersion, err error, w http.ResponseWriter, r *http.Request) bool {
 	observability.LogEntrySetField(r, "error", fmt.Sprintf("Unhandled server error: %s", err.Error()))
-	if apiVersion.Compare(APIVersion20240101) >= 0 {
+	if apiVersion.Compare(shared.APIVersion20240101) >= 0 {
 		resp := HTTPErrorResponse20240101{
 			Code:    apierrors.ErrorCodeUnexpectedFailure,
 			Message: "Unexpected failure, please check server logs for more information",

@@ -11,6 +11,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"github.com/supabase/auth/internal/api/apierrors"
+	"github.com/supabase/auth/internal/api/shared"
 	"github.com/supabase/auth/internal/conf/confload"
 	"github.com/supabase/auth/internal/observability"
 )
@@ -60,7 +61,7 @@ func TestHandleResponseErrorWithHTTPError(t *testing.T) {
 		require.NoError(t, err)
 
 		if example.APIVersion != "" {
-			req.Header.Set(APIVersionHeaderName, example.APIVersion)
+			req.Header.Set(shared.APIVersionHeaderName, example.APIVersion)
 		}
 
 		HandleResponseError(example.HTTPError, rec, req)
