@@ -129,4 +129,8 @@ const (
 	ErrorCodeWebAuthnChallengeExpired   ErrorCode = "webauthn_challenge_expired"
 	ErrorCodeWebAuthnVerificationFailed ErrorCode = "webauthn_verification_failed"
 	ErrorCodeWebAuthnCredentialExists   ErrorCode = "webauthn_credential_exists" // #nosec G101 -- not a credential
+
+	// ErrorCodeUserDeleteBlocked signals that the database refused to delete a user, for example
+	// because a foreign key without ON DELETE CASCADE still references it or a trigger raised.
+	ErrorCodeUserDeleteBlocked ErrorCode = "user_delete_blocked"
 )
