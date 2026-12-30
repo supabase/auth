@@ -1355,3 +1355,12 @@ func TestOtpCharacterSet(t *testing.T) {
 	require.NoError(t, cfg.ApplyDefaults())
 	require.Equal(t, "0123456789αβ", cfg.OtpCharacterSet)
 }
+
+func TestUnsetJWTDefaultGroupName(t *testing.T) {
+	unset := JWTConfiguration{}
+	require.Equal(t, "", unset.DefaultGroupName)
+	require.Equal(t, "authenticated", unset.RoleForNewUser())
+
+	custom := JWTConfiguration{DefaultGroupName: "custom_role"}
+	require.Equal(t, "custom_role", custom.RoleForNewUser())
+}
