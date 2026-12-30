@@ -19,6 +19,7 @@ import (
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/conf/confload"
 	"github.com/supabase/auth/internal/mailer/templatemailer"
+	"github.com/supabase/auth/internal/observability"
 	"github.com/supabase/auth/internal/reloader"
 	"github.com/supabase/auth/internal/storage"
 	"github.com/supabase/auth/internal/utilities"
@@ -38,6 +39,10 @@ func serve(ctx context.Context) {
 	config, err := configLoader.Startup(configFile, watchDir)
 	if err != nil {
 		logrus.WithError(err).Fatal("unable to load config")
+	}
+
+	if err := observability.ConfigureLogging(&config.Logging); err != nil {
+		logrus.WithError(err).Error("unable to configure logging")
 	}
 
 	// Include serve ctx which carries cancelation signals so DialContext does
