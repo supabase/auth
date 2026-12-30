@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,6 +303,66 @@ func TestDispatch(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.exp, res)
+		})
+	}
+}
+
+func TestBadRequestHookReturnsErrorObject(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	const msg = "Signups from this email domain are not allowed."
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"message":"`+msg+`","http_code":400}}`)
+	}))
+	defer srv.Close()
+
+	dr := New(WithTimeout(time.Second), WithRetries(1), WithBackoff(time.Millisecond))
+	cfg := conf.ExtensibilityPointConfiguration{URI: srv.URL}
+	res := M{}
+	err := dr.Dispatch(ctx, &cfg, M{"user": M{}}, &res)
+	require.EqualError(t, err, "400: "+msg)
+}
+
+func TestBadRequestHookWithoutRejectionObject(t *testing.T) {
+	const limit = 64
+
+	cases := []struct {
+		desc string
+		body string
+	}{
+		{desc: "empty body", body: ""},
+		{desc: "body is not JSON", body: "bad request"},
+		{desc: "no error object", body: `{"message":"nope"}`},
+		{desc: "error object without a message", body: `{"error":{"http_code":400}}`},
+		{desc: "error object without a status", body: `{"error":{"message":"nope"}}`},
+		{desc: "error object with a 5xx status", body: `{"error":{"message":"nope","http_code":500}}`},
+		{
+			desc: "body over the response limit",
+			body: `{"error":{"message":"` + strings.Repeat("a", limit) + `","http_code":400}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			dr := New(WithTimeout(time.Second), WithRetries(1),
+				WithBackoff(time.Millisecond), WithResponseLimit(limit))
+			cfg := conf.ExtensibilityPointConfiguration{URI: srv.URL}
+			res := M{}
+			err := dr.Dispatch(ctx, &cfg, M{"user": M{}}, &res)
+			require.EqualError(t, err, "500: Invalid payload sent to hook")
 		})
 	}
 }
