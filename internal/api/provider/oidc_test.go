@@ -313,3 +313,77 @@ func TestClaimsAudienceUnmarshal(t *testing.T) {
 		})
 	}
 }
+
+// unverifiedIDToken builds an *oidc.IDToken from the given claims without
+// checking the signature. For parser tests only.
+func unverifiedIDToken(t *testing.T, claims map[string]any) *oidc.IDToken {
+	t.Helper()
+
+	header, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT"})
+	require.NoError(t, err)
+	payload, err := json.Marshal(claims)
+	require.NoError(t, err)
+
+	raw := base64.RawURLEncoding.EncodeToString(header) + "." +
+		base64.RawURLEncoding.EncodeToString(payload) + ".fake-signature"
+
+	verifier := oidc.NewVerifier(claims["iss"].(string), &oidc.StaticKeySet{}, &oidc.Config{
+		SkipClientIDCheck:          true,
+		SkipExpiryCheck:            true,
+		InsecureSkipSignatureCheck: true,
+	})
+
+	token, err := verifier.Verify(context.Background(), raw)
+	require.NoError(t, err)
+	return token
+}
+
+// TestIDTokenParsersOmitMissingEmail checks that the Apple and Vercel
+// Marketplace parsers only add an email when the token has one, like the
+// other parsers. Callers detect a missing email with len(Emails) == 0.
+func TestIDTokenParsersOmitMissingEmail(t *testing.T) {
+	cases := []struct {
+		name      string
+		parse     func(*oidc.IDToken) (*oidc.IDToken, *UserProvidedData, error)
+		claims    map[string]any
+		wantEmail string
+	}{
+		{
+			name:      "apple with email",
+			parse:     parseAppleIDToken,
+			claims:    map[string]any{"iss": DefaultAppleIssuer, "sub": "apple-user", "email": "user@example.com"},
+			wantEmail: "user@example.com",
+		},
+		{
+			name:   "apple without email",
+			parse:  parseAppleIDToken,
+			claims: map[string]any{"iss": DefaultAppleIssuer, "sub": "apple-user"},
+		},
+		{
+			name:      "vercel marketplace with email",
+			parse:     parseVercelMarketplaceIDToken,
+			claims:    map[string]any{"iss": IssuerVercelMarketplace, "sub": "vercel-user", "user_email": "user@example.com"},
+			wantEmail: "user@example.com",
+		},
+		{
+			name:   "vercel marketplace without email",
+			parse:  parseVercelMarketplaceIDToken,
+			claims: map[string]any{"iss": IssuerVercelMarketplace, "sub": "vercel-user"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, data, err := c.parse(unverifiedIDToken(t, c.claims))
+			require.NoError(t, err)
+
+			if c.wantEmail == "" {
+				require.Empty(t, data.Emails)
+				return
+			}
+
+			require.Len(t, data.Emails, 1)
+			require.Equal(t, c.wantEmail, data.Emails[0].Email)
+		})
+	}
+}

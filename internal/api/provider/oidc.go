@@ -182,11 +182,13 @@ func parseAppleIDToken(token *oidc.IDToken) (*oidc.IDToken, *UserProvidedData, e
 
 	var data UserProvidedData
 
-	data.Emails = append(data.Emails, Email{
-		Email:    claims.Email,
-		Verified: true,
-		Primary:  true,
-	})
+	if claims.Email != "" {
+		data.Emails = append(data.Emails, Email{
+			Email:    claims.Email,
+			Verified: true,
+			Primary:  true,
+		})
+	}
 
 	data.Metadata = &Claims{
 		Issuer:       token.Issuer,
@@ -419,11 +421,13 @@ func parseVercelMarketplaceIDToken(token *oidc.IDToken) (*oidc.IDToken, *UserPro
 
 	var data UserProvidedData
 
-	data.Emails = append(data.Emails, Email{
-		Email:    claims.UserEmail,
-		Verified: true,
-		Primary:  true,
-	})
+	if claims.UserEmail != "" {
+		data.Emails = append(data.Emails, Email{
+			Email:    claims.UserEmail,
+			Verified: true,
+			Primary:  true,
+		})
+	}
 
 	subject := token.Subject
 
