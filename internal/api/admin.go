@@ -712,7 +712,21 @@ func (a *API) adminUserUpdateFactor(w http.ResponseWriter, r *http.Request) erro
 	}
 
 	err := db.Transaction(func(tx *storage.Connection) error {
+		// The user's other factors are checked for the friendly name and the phone
+		// number, which have to be unique per user, as when enrolling a factor.
+		if terr := tx.Load(user, "Factors"); terr != nil {
+			return apierrors.NewInternalServerError("Database error loading factors").WithInternalError(terr)
+		}
+
 		if params.FriendlyName != "" {
+			for _, other := range user.Factors {
+				if other.ID != factor.ID && other.FriendlyName == params.FriendlyName {
+					return apierrors.NewUnprocessableEntityError(
+						apierrors.ErrorCodeMFAFactorNameConflict,
+						"A factor with the friendly name %q for this user already exists", params.FriendlyName,
+					)
+				}
+			}
 			if terr := factor.UpdateFriendlyName(tx, params.FriendlyName); terr != nil {
 				return terr
 			}
@@ -722,6 +736,21 @@ func (a *API) adminUserUpdateFactor(w http.ResponseWriter, r *http.Request) erro
 			phone, err := validatePhone(params.Phone)
 			if err != nil {
 				return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Invalid phone number format (E.164 required)")
+			}
+			for i := range user.Factors {
+				other := &user.Factors[i]
+				if other.ID == factor.ID || !other.IsPhoneFactor() || other.Phone.String() != phone {
+					continue
+				}
+				if other.IsVerified() {
+					return apierrors.NewUnprocessableEntityError(
+						apierrors.ErrorCodeMFAVerifiedFactorExists,
+						"The user already has a verified phone factor with this phone number",
+					)
+				}
+				if terr := tx.Destroy(other); terr != nil {
+					return apierrors.NewInternalServerError("Database error deleting unverified phone factor").WithInternalError(terr)
+				}
 			}
 			if terr := factor.UpdatePhone(tx, phone); terr != nil {
 				return terr
