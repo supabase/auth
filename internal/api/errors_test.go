@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jackc/pgconn"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"github.com/supabase/auth/internal/api/apierrors"
@@ -67,6 +68,66 @@ func TestHandleResponseErrorWithHTTPError(t *testing.T) {
 
 		require.Equal(t, example.HTTPError.HTTPStatus, rec.Code)
 		require.Equal(t, example.ExpectedBody, rec.Body.String())
+	}
+}
+
+func TestHandleResponseErrorWithPostgresPTCode20240101(t *testing.T) {
+	tests := []struct {
+		name           string
+		apiVersion     string
+		pgErr          *pgconn.PgError
+		expectedStatus int
+		expectedBody   string
+	}{
+		{
+			name:       "PT403 returns 403 with versioned schema on 2024-01-01 without hint or detail",
+			apiVersion: "2024-01-01",
+			pgErr: &pgconn.PgError{
+				Code:    "PT403",
+				Message: "federated_only",
+				Detail:  "sensitive detail",
+				Hint:    "sensitive hint",
+			},
+			expectedStatus: http.StatusForbidden,
+			expectedBody:   `{"code":"PT403","message":"federated_only"}`,
+		},
+		{
+			name:       "P0001 still returns 500 unexpected_failure on 2024-01-01",
+			apiVersion: "2024-01-01",
+			pgErr: &pgconn.PgError{
+				Code:    "P0001",
+				Message: "internal sql error",
+			},
+			expectedStatus: http.StatusInternalServerError,
+			expectedBody:   `{"code":"unexpected_failure","message":"Error during password storage"}`,
+		},
+		{
+			name:       "PT403 without version header preserves legacy PostgresError response",
+			apiVersion: "",
+			pgErr: &pgconn.PgError{
+				Code:    "PT403",
+				Message: "federated_only",
+			},
+			expectedStatus: http.StatusForbidden,
+			expectedBody:   `{"code":"PT403","message":"federated_only"}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req, err := http.NewRequest(http.MethodPut, "http://example.com/user", nil)
+			require.NoError(t, err)
+			if tc.apiVersion != "" {
+				req.Header.Set(APIVersionHeaderName, tc.apiVersion)
+			}
+
+			httpErr := apierrors.NewInternalServerError("Error during password storage").WithInternalError(tc.pgErr)
+			HandleResponseError(httpErr, rec, req)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			require.Equal(t, tc.expectedBody, rec.Body.String())
+		})
 	}
 }
 
