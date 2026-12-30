@@ -18,6 +18,7 @@ import (
 	logrustest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/conf"
 	"github.com/supabase/auth/internal/conf/confload"
 	"github.com/supabase/auth/internal/crypto"
@@ -249,6 +250,94 @@ func (ts *RefreshTokenV2Suite) TestOAuthServerRefreshRecordsAdditiveLoginMetric(
 	}
 	require.True(ts.T(), sawGenericToken, "existing generic token refresh login event must still fire")
 	require.True(ts.T(), sawOAuthServerRefresh, "additive oauth_server login event must fire with client_id and grant_type=refresh_token")
+}
+
+func (ts *RefreshTokenV2Suite) TestOAuthServerRefreshTokenReusePastInterval() {
+	config := ts.config()
+	require.Equal(ts.T(), 2, config.Security.RefreshTokenAlgorithmVersion)
+
+	config.Security.RefreshTokenRotationEnabled = true
+	config.Security.RefreshTokenReuseInterval = 10
+	config.Security.RefreshTokenAllowReuse = false
+
+	oauthClient := &models.OAuthServerClient{
+		ID:                      uuid.Must(uuid.NewV4()),
+		RegistrationType:        "dynamic",
+		ClientType:              models.OAuthServerClientTypePublic,
+		TokenEndpointAuthMethod: "none",
+		RedirectURIs:            "https://example.com/callback",
+		GrantTypes:              "authorization_code,refresh_token",
+	}
+	require.NoError(ts.T(), models.CreateOAuthServerClient(ts.Conn, oauthClient))
+	clientID := oauthClient.ID
+
+	clock := time.Now()
+	srv := NewService(config, &panicHookManager{})
+	srv.SetTimeFunc(func() time.Time {
+		return clock
+	})
+
+	req, err := http.NewRequest("POST", "https://example.com/", nil)
+	require.NoError(ts.T(), err)
+	req = req.WithContext(context.Background())
+
+	rt0, err := srv.IssueRefreshToken(
+		req,
+		make(http.Header),
+		ts.Conn,
+		ts.User,
+		models.OAuthProviderAuthorizationCode,
+		models.GrantParams{OAuthClientID: &clientID},
+	)
+	require.NoError(ts.T(), err)
+	require.NotNil(ts.T(), rt0)
+
+	prt0, err := crypto.ParseRefreshToken(rt0.RefreshToken)
+	require.NoError(ts.T(), err)
+
+	// First exchange of rt0 -> rt1 succeeds.
+	rt1, err := srv.RefreshTokenGrant(context.Background(), ts.Conn, req, make(http.Header), RefreshTokenGrantParams{
+		RefreshToken: rt0.RefreshToken,
+		ClientID:     &clientID,
+	})
+	require.NoError(ts.T(), err)
+	require.NotNil(ts.T(), rt1)
+
+	// Reuse of rt0 within the 10s reuse interval is allowed (concurrent/retry tolerance).
+	clock = clock.Add(5 * time.Second)
+	rtWithinInterval, err := srv.RefreshTokenGrant(context.Background(), ts.Conn, req, make(http.Header), RefreshTokenGrantParams{
+		RefreshToken: rt0.RefreshToken,
+		ClientID:     &clientID,
+	})
+	require.NoError(ts.T(), err)
+	require.NotNil(ts.T(), rtWithinInterval)
+
+	// Advance 25s (past the 10s reuse interval) and reuse rt0 again: must fail with invalid_grant and revoke session.
+	clock = clock.Add(25 * time.Second)
+	reused, err := srv.RefreshTokenGrant(context.Background(), ts.Conn, req, make(http.Header), RefreshTokenGrantParams{
+		RefreshToken: rt0.RefreshToken,
+		ClientID:     &clientID,
+	})
+	require.Error(ts.T(), err)
+	require.Nil(ts.T(), reused)
+
+	var oauthErr *apierrors.OAuthError
+	require.ErrorAs(ts.T(), err, &oauthErr)
+	require.Equal(ts.T(), "invalid_grant", oauthErr.Err)
+
+	// Token family / session must be revoked.
+	deletedSession, err := models.FindSessionByID(ts.Conn, prt0.SessionID, false)
+	require.Error(ts.T(), err)
+	require.True(ts.T(), models.IsNotFoundError(err))
+	require.Nil(ts.T(), deletedSession)
+
+	// Subsequent use of rt1 must also fail because the session was revoked.
+	afterRevoke, err := srv.RefreshTokenGrant(context.Background(), ts.Conn, req, make(http.Header), RefreshTokenGrantParams{
+		RefreshToken: rt1.RefreshToken,
+		ClientID:     &clientID,
+	})
+	require.Error(ts.T(), err)
+	require.Nil(ts.T(), afterRevoke)
 }
 
 func (ts *RefreshTokenV2Suite) TestMaliciousReuse() {

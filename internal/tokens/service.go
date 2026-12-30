@@ -190,6 +190,16 @@ func (s *Service) SetTimeFunc(timeFunc func() time.Time) {
 	}
 }
 
+// refreshTokenAlreadyUsedError returns an OAuth invalid_grant error for OAuth client sessions
+// and a standard BadRequestError for regular Supabase sessions, committed via NewCommitWithError
+// so any preceding token-family or session revocation is persisted.
+func refreshTokenAlreadyUsedError(isOAuthSession bool, internalMsg string, args ...any) error {
+	if isOAuthSession {
+		return storage.NewCommitWithError(apierrors.NewOAuthError("invalid_grant", "Invalid Refresh Token: Already Used").WithInternalMessage(internalMsg, args...))
+	}
+	return storage.NewCommitWithError(apierrors.NewBadRequestError(apierrors.ErrorCodeRefreshTokenAlreadyUsed, "Invalid Refresh Token: Already Used").WithInternalMessage(internalMsg, args...))
+}
+
 // RefreshTokenGrant implements the refresh_token grant type flow
 func (s *Service) RefreshTokenGrant(ctx context.Context, db *storage.Connection, r *http.Request, responseHeaders http.Header, params RefreshTokenGrantParams) (*AccessTokenResponse, error) {
 	db = db.WithContext(ctx)
@@ -379,33 +389,31 @@ func (s *Service) RefreshTokenGrant(ctx context.Context, db *storage.Connection,
 						return apierrors.NewInternalServerError("%s", terr.Error())
 					}
 
-					if activeRefreshToken != nil && activeRefreshToken.Parent.String() == token.Token {
+					reuseUntil := token.UpdatedAt.Add(
+						time.Second * time.Duration(config.Security.RefreshTokenReuseInterval))
+
+					if (!session.IsOAuthClientSession() || !s.now().After(reuseUntil)) && activeRefreshToken != nil && activeRefreshToken.Parent.String() == token.Token {
 						// Token was revoked, but it's the
 						// parent of the currently active one.
 						// This indicates that the client was
 						// not able to store the result when it
 						// refreshed token. This case is
-						// allowed, provided we return back the
-						// active refresh token instead of
+						// allowed for non-OAuth sessions (or
+						// within the reuse interval for OAuth
+						// sessions), provided we return back
+						// the active refresh token instead of
 						// creating a new one.
 						issuedToken = activeRefreshToken.Token
-					} else {
-						// For a revoked refresh token to be reused, it
-						// has to fall within the reuse interval.
-						reuseUntil := token.UpdatedAt.Add(
-							time.Second * time.Duration(config.Security.RefreshTokenReuseInterval))
-
-						if s.now().After(reuseUntil) {
-							// not OK to reuse this token
-							if config.Security.RefreshTokenRotationEnabled {
-								// Revoke all tokens in token family
-								if err := models.RevokeTokenFamily(tx, token); err != nil {
-									return apierrors.NewInternalServerError("%s", err.Error())
-								}
+					} else if s.now().After(reuseUntil) {
+						// not OK to reuse this token
+						if config.Security.RefreshTokenRotationEnabled {
+							// Revoke all tokens in token family
+							if err := models.RevokeTokenFamily(tx, token); err != nil {
+								return apierrors.NewInternalServerError("%s", err.Error())
 							}
-
-							return storage.NewCommitWithError(apierrors.NewBadRequestError(apierrors.ErrorCodeRefreshTokenAlreadyUsed, "Invalid Refresh Token: Already Used").WithInternalMessage("Possible abuse attempt: %v", token.ID))
 						}
+
+						return refreshTokenAlreadyUsedError(session.IsOAuthClientSession(), "Possible abuse attempt: %v", token.ID)
 					}
 				}
 
@@ -503,8 +511,15 @@ func (s *Service) RefreshTokenGrant(ctx context.Context, db *storage.Connection,
 					// response from the last refresh token
 					// requests. This occurs more
 					// frequently than you can imagine, so
-					// it's an allowed reuse.
-					likelyNotSavedByClient := counterDifference == 1
+					// it's an allowed reuse for regular
+					// Supabase sessions.
+					//
+					// OAuth 2.1 §4.3.1 requires refusing
+					// refresh token reuse past the reuse
+					// interval and revoking the token
+					// family, so OAuth client sessions do
+					// not bypass the reuse interval.
+					likelyNotSavedByClient := !session.IsOAuthClientSession() && counterDifference == 1
 
 					// Concurrent refreshes occur when the
 					// client sends off multiple refresh
@@ -573,14 +588,14 @@ func (s *Service) RefreshTokenGrant(ctx context.Context, db *storage.Connection,
 
 						responseHeaders.Set("sb-auth-refresh-token-rotated", "true")
 
-						return storage.NewCommitWithError(apierrors.NewBadRequestError(apierrors.ErrorCodeRefreshTokenAlreadyUsed, "Invalid Refresh Token: Already Used").WithInternalMessage("Refresh token behind current counter by %v, session %v is terminated due to refresh token reuse", counterDifference, session.ID.String()))
+						return refreshTokenAlreadyUsedError(session.IsOAuthClientSession(), "Refresh token behind current counter by %v, session %v is terminated due to refresh token reuse", counterDifference, session.ID.String())
 					} else {
 						// Reuse is not allowed, but no
 						// refresh token rotation
 						// enabled. So only fail this
 						// request.
 
-						return storage.NewCommitWithError(apierrors.NewBadRequestError(apierrors.ErrorCodeRefreshTokenAlreadyUsed, "Invalid Refresh Token: Already Used").WithInternalMessage("Refresh token behind current counter by %v, session %v is not terminated but error is returned", counterDifference, session.ID.String()))
+						return refreshTokenAlreadyUsedError(session.IsOAuthClientSession(), "Refresh token behind current counter by %v, session %v is not terminated but error is returned", counterDifference, session.ID.String())
 					}
 				}
 
