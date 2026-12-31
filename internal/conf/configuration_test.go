@@ -628,6 +628,23 @@ func TestValidate(t *testing.T) {
 		},
 
 		{
+			val: &FarazSMSProviderConfiguration{},
+			err: `missing Faraz SMS API key`,
+		},
+		{
+			val: &FarazSMSProviderConfiguration{
+				ApiKey: "a",
+			},
+			err: `missing Faraz SMS line number`,
+		},
+		{
+			val: &FarazSMSProviderConfiguration{
+				ApiKey:     "a",
+				LineNumber: "+983000505",
+			},
+		},
+
+		{
 			val: &VonageProviderConfiguration{},
 			err: `missing Vonage API key`,
 		},

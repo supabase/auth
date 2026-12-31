@@ -56,6 +56,10 @@ func TestSmsProvider(t *testing.T) {
 					ApiKey: "test_api_key",
 					Sender: "test_sender",
 				},
+				FarazSMS: conf.FarazSMSProviderConfiguration{
+					ApiKey:     "test_faraz_api_key",
+					LineNumber: "+983000505",
+				},
 			},
 		},
 	}
@@ -284,4 +288,112 @@ func (ts *SmsProviderTestSuite) TestTwilioVerifySendSms() {
 			require.Equal(ts.T(), c.ExpectedError, err)
 		})
 	}
+}
+
+func (ts *SmsProviderTestSuite) TestFarazSMSSendSms() {
+	defer gock.Off()
+	provider, err := NewFarazSMSProvider(ts.Config.Sms.FarazSMS)
+	require.NoError(ts.T(), err)
+
+	farazProvider, ok := provider.(*FarazSMSProvider)
+	require.True(ts.T(), ok)
+
+	phone := "+989120000001"
+	message := "Your verification code is: 123456"
+
+	statusTrue := true
+	resp := FarazSMSResponse{}
+	resp.Meta.Status = &statusTrue
+	resp.Meta.Message = "ok"
+	resp.Data.MessageOutboxIDs = []int64{987654}
+
+	gock.New(farazProvider.APIPath).
+		Post(farazSMSSimplePath).
+		MatchHeader("Api-Key", farazProvider.Config.ApiKey).
+		MatchType("json").
+		JSON(farazSMSSimpleRequest{
+			LineNumber:   farazProvider.Config.LineNumber,
+			Text:         message,
+			Recipients:   []string{phone},
+			NumberFormat: "english",
+		}).
+		Reply(200).
+		JSON(resp)
+
+	msgID, err := farazProvider.SendMessage(phone, message, SMSProvider, "123456")
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), "987654", msgID)
+}
+
+func (ts *SmsProviderTestSuite) TestFarazSMSSendPatternOTP() {
+	defer gock.Off()
+	cfg := conf.FarazSMSProviderConfiguration{
+		ApiKey:       "test_faraz_api_key",
+		LineNumber:   "+983000505",
+		PatternCode:  "otp-pattern-1",
+		PatternParam: "verification_code",
+	}
+	provider, err := NewFarazSMSProvider(cfg)
+	require.NoError(ts.T(), err)
+
+	farazProvider, ok := provider.(*FarazSMSProvider)
+	require.True(ts.T(), ok)
+
+	phone := "+989120000001"
+	otp := "654321"
+
+	statusTrue := true
+	resp := FarazSMSResponse{}
+	resp.Meta.Status = &statusTrue
+	resp.Meta.Message = "ok"
+	resp.Data.MessageOutboxIDs = []int64{112233}
+
+	gock.New(farazProvider.APIPath).
+		Post(farazSMSPatternPath).
+		MatchHeader("Api-Key", cfg.ApiKey).
+		MatchType("json").
+		JSON(farazSMSPatternRequest{
+			Code:       "otp-pattern-1",
+			Attributes: map[string]string{"verification_code": otp},
+			Recipient:  phone,
+			LineNumber: cfg.LineNumber,
+		}).
+		Reply(200).
+		JSON(resp)
+
+	msgID, err := farazProvider.SendMessage(phone, "ignored when pattern set", SMSProvider, otp)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), "112233", msgID)
+}
+
+func (ts *SmsProviderTestSuite) TestFarazSMSErrorHandling() {
+	defer gock.Off()
+	provider, err := NewFarazSMSProvider(ts.Config.Sms.FarazSMS)
+	require.NoError(ts.T(), err)
+
+	farazProvider := provider.(*FarazSMSProvider)
+
+	// Unsupported channel
+	_, err = farazProvider.SendMessage("+989120000001", "hello", WhatsappProvider, "123456")
+	require.Error(ts.T(), err)
+
+	// HTTP 401
+	gock.New(farazProvider.APIPath).
+		Post(farazSMSSimplePath).
+		Reply(401).
+		BodyString(`{"meta":{"status":false,"message":"unauthorized"}}`)
+	_, err = farazProvider.SendSms("+989120000001", "hello")
+	require.ErrorContains(ts.T(), err, "HTTP 401")
+
+	// API meta.status == false on HTTP 200
+	statusFalse := false
+	errResp := FarazSMSResponse{}
+	errResp.Meta.Status = &statusFalse
+	errResp.Meta.Message = "invalid line number"
+	gock.New(farazProvider.APIPath).
+		Post(farazSMSSimplePath).
+		Reply(200).
+		JSON(errResp)
+	_, err = farazProvider.SendSms("+989120000001", "hello")
+	require.ErrorContains(ts.T(), err, "invalid line number")
 }
