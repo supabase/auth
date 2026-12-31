@@ -826,6 +826,7 @@ type SmsProviderConfiguration struct {
 	Messagebird  MessagebirdProviderConfiguration  `json:"messagebird"`
 	Textlocal    TextlocalProviderConfiguration    `json:"textlocal"`
 	Vonage       VonageProviderConfiguration       `json:"vonage"`
+	FarazSMS     FarazSMSProviderConfiguration     `json:"farazsms"`
 }
 
 func (c *SmsProviderConfiguration) OtpExpAsDuration() time.Duration {
@@ -868,6 +869,13 @@ type VonageProviderConfiguration struct {
 	ApiKey    string `json:"api_key" split_words:"true"`
 	ApiSecret string `json:"api_secret" split_words:"true"`
 	From      string `json:"from" split_words:"true"`
+}
+
+type FarazSMSProviderConfiguration struct {
+	ApiKey       string `json:"api_key" split_words:"true"`
+	LineNumber   string `json:"line_number" split_words:"true"`
+	PatternCode  string `json:"pattern_code" split_words:"true"`
+	PatternParam string `json:"pattern_param" split_words:"true"`
 }
 
 type CaptchaConfiguration struct {
@@ -1543,6 +1551,16 @@ func (t *VonageProviderConfiguration) Validate() error {
 	}
 	if t.From == "" {
 		return errors.New("missing Vonage 'from' parameter")
+	}
+	return nil
+}
+
+func (f *FarazSMSProviderConfiguration) Validate() error {
+	if f.ApiKey == "" {
+		return errors.New("missing Faraz SMS API key")
+	}
+	if f.LineNumber == "" {
+		return errors.New("missing Faraz SMS line number")
 	}
 	return nil
 }
