@@ -95,6 +95,7 @@ type OAuthProviderConfiguration struct {
 type OAuthServerConfiguration struct {
 	Enabled                  bool          `json:"enabled" default:"false"`
 	AllowDynamicRegistration bool          `json:"allow_dynamic_registration" split_words:"true"`
+	AllowUserEndpoint        bool          `json:"allow_user_endpoint" split_words:"true" default:"true"`
 	AuthorizationPath        string        `json:"authorization_path" split_words:"true"`
 	AuthorizationTTL         time.Duration `json:"authorization_ttl" split_words:"true" default:"10m"`
 	// Placeholder for now, for (near) future extensibility
