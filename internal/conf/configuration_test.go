@@ -1314,3 +1314,44 @@ func TestApplyDefaultsClampsOtpExp(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyDefaultsOtpLength(t *testing.T) {
+	cases := []struct{ in, want int }{
+		{0, 6},
+		{5, 6},
+		{6, 6},
+		{11, 11},
+		{maxOtpLength, maxOtpLength},
+		{maxOtpLength + 1, 6},
+	}
+	for _, c := range cases {
+		cfg := &GlobalConfiguration{}
+		cfg.JWT.Secret = "a-jwt-secret-for-tests-only"
+		cfg.Mailer.OtpLength = c.in
+		cfg.Sms.OtpLength = c.in
+		cfg.MFA.Phone.OtpLength = c.in
+		require.NoError(t, cfg.ApplyDefaults())
+
+		require.Equal(t, c.want, cfg.Mailer.OtpLength, "mailer %d", c.in)
+		require.Equal(t, c.want, cfg.Sms.OtpLength, "sms %d", c.in)
+		require.Equal(t, c.want, cfg.MFA.Phone.OtpLength, "mfa phone %d", c.in)
+	}
+}
+
+func TestOtpCharacterSet(t *testing.T) {
+	cfg := &GlobalConfiguration{}
+	cfg.JWT.Secret = "a-jwt-secret-for-tests-only"
+	require.NoError(t, cfg.ApplyDefaults())
+	require.Equal(t, "0123456789", cfg.OtpCharacterSet)
+
+	for _, valid := range []string{"", "0123456789", "01234567890", "!@#$%^&*()", "αβγδεζηθικ"} {
+		require.NoError(t, validateOtpCharacterSet(valid), valid)
+	}
+	for _, invalid := range []string{"012345678", "0123456788", "αβγδε", "012345678\xff"} {
+		require.Error(t, validateOtpCharacterSet(invalid), invalid)
+	}
+
+	cfg.OtpCharacterSet = "00112233445566778899ααβ"
+	require.NoError(t, cfg.ApplyDefaults())
+	require.Equal(t, "0123456789αβ", cfg.OtpCharacterSet)
+}

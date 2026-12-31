@@ -262,6 +262,62 @@ func TestSAMLConfigurationValidateNextKey(t *testing.T) {
 	}
 }
 
+func TestSAMLConfigurationCertificateHost(t *testing.T) {
+	const apiExternalURL = "https://projectref.supabase.co"
+
+	examples := []struct {
+		desc            string
+		samlExternalURL string
+		certificateHost string
+		host            string
+	}{
+		{
+			desc: "API external URL by default",
+			host: "projectref.supabase.co",
+		},
+		{
+			desc:            "SAML external URL does not change the certificate",
+			samlExternalURL: "https://auth.example.com/auth/v1",
+			host:            "projectref.supabase.co",
+		},
+		{
+			desc:            "certificate host when set",
+			certificateHost: "auth.example.com",
+			host:            "auth.example.com",
+		},
+	}
+
+	for _, example := range examples {
+		t.Run(example.desc, func(t *testing.T) {
+			c := &SAMLConfiguration{
+				Enabled:         true,
+				PrivateKey:      validPrivateKey,
+				PrivateKeyNext:  validPrivateKeyNext,
+				ExternalURL:     example.samlExternalURL,
+				CertificateHost: example.certificateHost,
+			}
+			require.NoError(t, c.Validate())
+			require.NoError(t, c.PopulateFields(apiExternalURL))
+
+			for _, cert := range []*x509.Certificate{c.Certificate, c.CertificateNext} {
+				require.Equal(t, []string{"_samlsp." + example.host}, cert.DNSNames)
+				require.Equal(t, "SAML 2.0 Certificate for "+example.host, cert.Subject.CommonName)
+			}
+		})
+	}
+
+	t.Run("invalid certificate host", func(t *testing.T) {
+		for _, host := range []string{"https://auth.example.com", "auth.example.com:443", "auth.example.com/path", "auth example.com"} {
+			c := &SAMLConfiguration{
+				Enabled:         true,
+				PrivateKey:      validPrivateKey,
+				CertificateHost: host,
+			}
+			require.ErrorContains(t, c.Validate(), "SAML certificate host", host)
+		}
+	})
+}
+
 func TestSAMLConfigurationDeterministicCertificate(t *testing.T) {
 	a := &SAMLConfiguration{
 		Enabled:    true,

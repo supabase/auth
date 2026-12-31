@@ -95,7 +95,7 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.SendSMSOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.SendSMS, conn, input, output)
+			r.Context(), SendSMS, &o.config.Hook.SendSMS, conn, input, output)
 
 	case *SendEmailInput:
 		if _, ok := output.(*SendEmailOutput); !ok {
@@ -103,7 +103,7 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.SendEmailOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.SendEmail, conn, input, output)
+			r.Context(), SendEmail, &o.config.Hook.SendEmail, conn, input, output)
 
 	case *MFAVerificationAttemptInput:
 		if _, ok := output.(*MFAVerificationAttemptOutput); !ok {
@@ -111,7 +111,7 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.MFAVerificationAttemptOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.MFAVerificationAttempt, conn, input, output)
+			r.Context(), MFAVerification, &o.config.Hook.MFAVerificationAttempt, conn, input, output)
 
 	case *PasswordVerificationAttemptInput:
 		if _, ok := output.(*PasswordVerificationAttemptOutput); !ok {
@@ -119,7 +119,7 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.PasswordVerificationAttemptOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.PasswordVerificationAttempt, conn, input, output)
+			r.Context(), PasswordVerification, &o.config.Hook.PasswordVerificationAttempt, conn, input, output)
 
 	case *CustomAccessTokenInput:
 		_, ok := output.(*CustomAccessTokenOutput)
@@ -128,7 +128,7 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.CustomAccessTokenOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.CustomAccessToken, conn, input, output)
+			r.Context(), CustomizeAccessToken, &o.config.Hook.CustomAccessToken, conn, input, output)
 
 	case *BeforeUserCreatedInput:
 		if _, ok := output.(*BeforeUserCreatedOutput); !ok {
@@ -136,7 +136,7 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.BeforeUserCreatedOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.BeforeUserCreated, conn, input, output)
+			r.Context(), BeforeUserCreated, &o.config.Hook.BeforeUserCreated, conn, input, output)
 
 	case *AfterUserCreatedInput:
 		_, ok := output.(*AfterUserCreatedOutput)
@@ -145,12 +145,13 @@ func (o *Manager) invokeHook(
 				"output should be *hooks.AfterUserCreatedOutput")
 		}
 		return o.dispatch(
-			r.Context(), &o.config.Hook.AfterUserCreated, conn, input, output)
+			r.Context(), AfterUserCreated, &o.config.Hook.AfterUserCreated, conn, input, output)
 	}
 }
 
 func (o *Manager) dispatch(
 	ctx context.Context,
+	name Name,
 	hookConfig *conf.ExtensibilityPointConfiguration,
 	conn *storage.Connection,
 	input, output any,
@@ -177,10 +178,11 @@ func (o *Manager) dispatch(
 
 	if err != nil {
 		logEntry.Entry.WithFields(logrus.Fields{
-			"action":   "run_hook",
-			"hook":     hookConfig.URI,
-			"success":  false,
-			"duration": duration.Microseconds(),
+			"action":    "run_hook",
+			"hook":      hookConfig.URI,
+			"hook_name": name,
+			"success":   false,
+			"duration":  duration.Microseconds(),
 		}).WithError(err).Warn("Hook errored out")
 
 		e := new(apierrors.HTTPError)
@@ -188,14 +190,15 @@ func (o *Manager) dispatch(
 			return e
 		}
 		return apierrors.NewInternalServerError(
-			"Error running hook URI: %v", hookConfig.URI).WithInternalError(err)
+			"Error running hook: %s", name).WithInternalError(err)
 	}
 
 	logEntry.Entry.WithFields(logrus.Fields{
-		"action":   "run_hook",
-		"hook":     hookConfig.URI,
-		"success":  true,
-		"duration": duration.Microseconds(),
+		"action":    "run_hook",
+		"hook":      hookConfig.URI,
+		"hook_name": name,
+		"success":   true,
+		"duration":  duration.Microseconds(),
 	}).WithError(err).Info("Hook ran successfully")
 
 	return nil

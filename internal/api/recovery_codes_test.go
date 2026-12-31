@@ -976,6 +976,36 @@ func (ts *RecoveryCodesTestSuite) TestRecoveryCodesDeleteRequiresAAL2() {
 	require.NoError(ts.T(), err, "factor must survive a rejected delete")
 }
 
+func (ts *RecoveryCodesTestSuite) TestRecoveryCodesDeleteRejectedFromRecoveryCodeSession() {
+	generateResp, verifySession, verifyToken := ts.enrollForVerify()
+
+	w := ts.performVerify(verifyToken, generateResp.Codes[0])
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	tokenResp := &AccessTokenResponse{}
+	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(tokenResp))
+
+	// Deleting the codes would downgrade this session while the TOTP factor
+	// still requires AAL2, so the request is refused.
+	w = ts.performDelete(tokenResp.Token)
+	ts.requireErrorCode(w, http.StatusUnprocessableEntity, apierrors.ErrorCodeMFARecoveryCodesInUse)
+
+	_, err := models.FindFactorByFactorID(ts.API.db, generateResp.ID)
+	require.NoError(ts.T(), err, "factor must survive a rejected delete")
+	ts.recoveryCodeSetState()
+	session, err := models.FindSessionByID(ts.API.db, verifySession.ID, false)
+	require.NoError(ts.T(), err)
+	require.True(ts.T(), session.IsAAL2())
+	require.True(ts.T(), hasRecoveryCodeAMRClaim(session))
+
+	logs, err := models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.RecoveryCodesDeletedAction), nil)
+	require.NoError(ts.T(), err)
+	require.Empty(ts.T(), logs, "a rejected delete must not be audited")
+
+	// A session backed by another factor can still delete them.
+	w = ts.performDelete(ts.token(ts.TestUser, &ts.TestSession.ID))
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+}
+
 func (ts *RecoveryCodesTestSuite) TestRecoveryCodesDeleteNotEnrolled() {
 	w := ts.performDelete(ts.aal2Token())
 	ts.requireErrorCode(w, http.StatusNotFound, apierrors.ErrorCodeMFAFactorNotFound)
@@ -1056,44 +1086,109 @@ func (ts *RecoveryCodesTestSuite) performEnrollTOTP(token, friendlyName string) 
 	return ts.serveRequest(http.MethodPost, "http://localhost/factors/", token, &buffer)
 }
 
-func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollLastSecondFactorBlocked() {
+// requireRecoveryCodesRemoved asserts the recovery-code factor, its set and
+// every code are gone.
+func (ts *RecoveryCodesTestSuite) requireRecoveryCodesRemoved(factorID, setID uuid.UUID) {
+	_, err := models.FindFactorByFactorID(ts.API.db, factorID)
+	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
+	_, err = models.FindRecoveryCodeSetByUser(ts.API.db, ts.TestUser.ID)
+	require.True(ts.T(), models.IsNotFoundError(err))
+	total, remaining, err := models.CountRecoveryCodes(ts.API.db, setID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), 0, total)
+	require.Equal(ts.T(), 0, remaining)
+}
+
+// requireRecoveryCodesDeletedWithLastFactor asserts a single audit entry
+// recorded that the codes were removed along with the last second factor.
+func (ts *RecoveryCodesTestSuite) requireRecoveryCodesDeletedWithLastFactor(factorID uuid.UUID) {
+	logs, err := models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.RecoveryCodesDeletedAction), nil)
+	require.NoError(ts.T(), err)
+	require.Len(ts.T(), logs, 1)
+	traits, ok := logs[0].Payload["traits"].(map[string]any)
+	require.True(ts.T(), ok)
+	require.Equal(ts.T(), factorID.String(), traits["factor_id"])
+	require.Equal(ts.T(), recoveryCodesDeletedReasonLastFactorRemoved, traits["reason"])
+}
+
+func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollLastSecondFactorRemovesRecoveryCodes() {
 	token := ts.aal2Token()
 	generateResp := ts.performGenerate(token, nil)
+	setID := ts.recoveryCodeSetState().ID
 
-	// The TOTP factor is the only second factor; unenrolling it would strand the codes.
+	// The TOTP factor is the only second factor, so the codes go with it.
 	w := ts.performUnenroll(token, ts.TestFactor.ID)
-	ts.requireErrorCode(w, http.StatusUnprocessableEntity, apierrors.ErrorCodeMFARecoveryCodesSoleFactor)
-
-	_, err := models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
-	require.NoError(ts.T(), err)
-	_, err = models.FindFactorByFactorID(ts.API.db, generateResp.ID)
-	require.NoError(ts.T(), err)
-	ts.recoveryCodeSetState()
-
-	logs, err := models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.UnenrollFactorAction), nil)
-	require.NoError(ts.T(), err)
-	require.Empty(ts.T(), logs, "a blocked unenroll must not be audited")
-
-	// Deleting the recovery codes first lifts the guard.
-	w = ts.performDelete(token)
-	require.Equal(ts.T(), http.StatusOK, w.Code)
-
-	w = ts.performUnenroll(token, ts.TestFactor.ID)
 	require.Equal(ts.T(), http.StatusOK, w.Code)
 	resp := UnenrollFactorResponse{}
 	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(&resp))
 	require.Equal(ts.T(), ts.TestFactor.ID, resp.ID)
-	_, err = models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
-	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
 
-	logs, err = models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.UnenrollFactorAction), nil)
+	_, err := models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
+	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
+	ts.requireRecoveryCodesRemoved(generateResp.ID, setID)
+
+	logs, err := models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.UnenrollFactorAction), nil)
 	require.NoError(ts.T(), err)
 	require.Len(ts.T(), logs, 1)
+	ts.requireRecoveryCodesDeletedWithLastFactor(generateResp.ID)
+
+	// The TOTP-backed session is downgraded with its factor.
+	downgraded, err := models.FindSessionByID(ts.API.db, ts.TestSession.ID, false)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), models.AAL1.String(), downgraded.GetAAL())
+	require.Nil(ts.T(), downgraded.FactorID)
+}
+
+// A user who lost their authenticator signs in with a recovery code and
+// removes the lost factor from that session.
+func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollLostFactorFromRecoveryCodeSession() {
+	generateResp, verifySession, verifyToken := ts.enrollForVerify()
+	setID := ts.recoveryCodeSetState().ID
+
+	w := ts.performVerify(verifyToken, generateResp.Codes[0])
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	tokenResp := &AccessTokenResponse{}
+	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(tokenResp))
+	recoveryToken := tokenResp.Token
+
+	w = ts.performUnenroll(recoveryToken, ts.TestFactor.ID)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+
+	_, err := models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
+	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
+	ts.requireRecoveryCodesRemoved(generateResp.ID, setID)
+	ts.requireRecoveryCodesDeletedWithLastFactor(generateResp.ID)
+
+	// With no factors left, both sessions drop to AAL1 and lose their MFA claims.
+	downgraded, err := models.FindSessionByID(ts.API.db, verifySession.ID, false)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), models.AAL1.String(), downgraded.GetAAL())
+	require.Nil(ts.T(), downgraded.FactorID)
+	require.False(ts.T(), hasRecoveryCodeAMRClaim(downgraded))
+	totpSession, err := models.FindSessionByID(ts.API.db, ts.TestSession.ID, false)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), models.AAL1.String(), totpSession.GetAAL())
+	require.Nil(ts.T(), totpSession.FactorID)
+
+	// The user no longer has MFA enabled, so the AAL1 session is not locked
+	// out of actions that require AAL2 while a factor is verified.
+	user, err := models.FindUserByID(ts.API.db, ts.TestUser.ID)
+	require.NoError(ts.T(), err)
+	require.False(ts.T(), user.HasMFAEnabled())
+
+	var buffer bytes.Buffer
+	require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]any{"password": "new-password-123"}))
+	w = ts.serveRequest(http.MethodPut, "http://localhost/user", recoveryToken, &buffer)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+
+	w = ts.performEnrollTOTP(recoveryToken, "replacement_factor")
+	require.Equal(ts.T(), http.StatusOK, w.Code)
 }
 
 func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollOtherSecondFactorAllowed() {
 	token := ts.aal2Token()
-	ts.performGenerate(token, nil)
+	generateResp := ts.performGenerate(token, nil)
+	setID := ts.recoveryCodeSetState().ID
 	second := ts.createTOTPFactor("second_factor", models.FactorStateVerified)
 
 	// Another verified second factor remains, so this unenroll is unaffected.
@@ -1109,35 +1204,79 @@ func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollOtherSecondFactorAllo
 	w = ts.serveRequest(http.MethodGet, "http://localhost/factors/recovery-codes", token, nil)
 	require.Equal(ts.T(), http.StatusOK, w.Code)
 
-	// The remaining TOTP factor is now the last second factor.
+	// The remaining TOTP factor is now the last second factor, so the codes go with it.
 	w = ts.performUnenroll(token, ts.TestFactor.ID)
-	ts.requireErrorCode(w, http.StatusUnprocessableEntity, apierrors.ErrorCodeMFARecoveryCodesSoleFactor)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	_, err = models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
+	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
+	ts.requireRecoveryCodesRemoved(generateResp.ID, setID)
+	ts.requireRecoveryCodesDeletedWithLastFactor(generateResp.ID)
 }
 
-func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollVerifyDisabledFactorNotCounted() {
+func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollVerifyDisabledFactorKeepsCodes() {
+	generateResp, verifySession, verifyToken := ts.enrollForVerify()
+	setID := ts.recoveryCodeSetState().ID
+	phone := ts.createPhoneFactor("phone_factor", models.FactorStateVerified)
+	prev := ts.Config.MFA.Phone.VerifyEnabled
+	defer func() { ts.Config.MFA.Phone.VerifyEnabled = prev }()
+	ts.Config.MFA.Phone.VerifyEnabled = false
+
+	w := ts.performVerify(verifyToken, generateResp.Codes[0])
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	tokenResp := &AccessTokenResponse{}
+	require.NoError(ts.T(), json.NewDecoder(w.Body).Decode(tokenResp))
+	recoveryToken := tokenResp.Token
+
+	w = ts.performUnenroll(recoveryToken, ts.TestFactor.ID)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	_, err := models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
+	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
+	_, err = models.FindFactorByFactorID(ts.API.db, phone.ID)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), setID, ts.recoveryCodeSetState().ID)
+
+	logs, err := models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.RecoveryCodesDeletedAction), nil)
+	require.NoError(ts.T(), err)
+	require.Empty(ts.T(), logs)
+
+	// The recovery-code session keeps AAL2, so the user can still act on
+	// the account and remove the phone factor they cannot verify.
+	session, err := models.FindSessionByID(ts.API.db, verifySession.ID, false)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), models.AAL2.String(), session.GetAAL())
+
+	// Removing the last verified second factor takes the codes with it.
+	w = ts.performUnenroll(recoveryToken, phone.ID)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	ts.requireRecoveryCodesRemoved(generateResp.ID, setID)
+	ts.requireRecoveryCodesDeletedWithLastFactor(generateResp.ID)
+
+	user, err := models.FindUserByID(ts.API.db, ts.TestUser.ID)
+	require.NoError(ts.T(), err)
+	require.False(ts.T(), user.HasMFAEnabled())
+}
+
+func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollVerifyEnabledFactorCounted() {
 	token := ts.aal2Token()
 	ts.performGenerate(token, nil)
 	phone := ts.createPhoneFactor("phone_factor", models.FactorStateVerified)
 	prev := ts.Config.MFA.Phone.VerifyEnabled
 	defer func() { ts.Config.MFA.Phone.VerifyEnabled = prev }()
 
-	// A verified phone factor does not count while phone verification is disabled,
-	// so the TOTP factor is still the last usable second factor.
-	ts.Config.MFA.Phone.VerifyEnabled = false
-	w := ts.performUnenroll(token, ts.TestFactor.ID)
-	ts.requireErrorCode(w, http.StatusUnprocessableEntity, apierrors.ErrorCodeMFARecoveryCodesSoleFactor)
-	_, err := models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
-	require.NoError(ts.T(), err)
-
-	// Enabling phone verification makes it a usable second factor and lifts the guard.
+	// With phone verification enabled the phone factor is a usable second
+	// factor, so the codes survive the TOTP unenroll.
 	ts.Config.MFA.Phone.VerifyEnabled = true
-	w = ts.performUnenroll(token, ts.TestFactor.ID)
+	w := ts.performUnenroll(token, ts.TestFactor.ID)
 	require.Equal(ts.T(), http.StatusOK, w.Code)
-	_, err = models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
+	_, err := models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
 	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
 	_, err = models.FindFactorByFactorID(ts.API.db, phone.ID)
 	require.NoError(ts.T(), err)
 	ts.recoveryCodeSetState()
+
+	logs, err := models.FindAuditLogEntries(ts.API.db, []string{"action"}, string(models.RecoveryCodesDeletedAction), nil)
+	require.NoError(ts.T(), err)
+	require.Empty(ts.T(), logs)
 }
 
 func (ts *RecoveryCodesTestSuite) TestRecoveryCodesUnenrollUnverifiedFactorAllowed() {
@@ -1265,6 +1404,44 @@ func (ts *RecoveryCodesTestSuite) TestRecoveryCodesAdminDelete() {
 	require.True(ts.T(), totpSession.IsAAL2())
 	require.NotNil(ts.T(), totpSession.FactorID)
 	require.Equal(ts.T(), ts.TestFactor.ID, *totpSession.FactorID)
+}
+
+func (ts *RecoveryCodesTestSuite) TestRecoveryCodesAdminDeleteLastSecondFactorRemovesRecoveryCodes() {
+	generateResp, verifySession, verifyToken := ts.enrollForVerify()
+	setID := ts.recoveryCodeSetState().ID
+	second := ts.createTOTPFactor("second_factor", models.FactorStateVerified)
+
+	w := ts.performVerify(verifyToken, generateResp.Codes[0])
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+
+	adminDelete := func(factorID uuid.UUID) *httptest.ResponseRecorder {
+		return ts.serveRequest(http.MethodDelete, fmt.Sprintf("http://localhost/admin/users/%s/factors/%s/", ts.TestUser.ID, factorID), ts.adminToken(), nil)
+	}
+
+	// Another verified second factor remains, so the codes are kept.
+	w = adminDelete(second.ID)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	_, err := models.FindFactorByFactorID(ts.API.db, generateResp.ID)
+	require.NoError(ts.T(), err)
+	ts.recoveryCodeSetState()
+	recoverySession, err := models.FindSessionByID(ts.API.db, verifySession.ID, false)
+	require.NoError(ts.T(), err)
+	require.True(ts.T(), recoverySession.IsAAL2())
+
+	// Removing the last second factor removes the codes with it.
+	w = adminDelete(ts.TestFactor.ID)
+	require.Equal(ts.T(), http.StatusOK, w.Code)
+	_, err = models.FindFactorByFactorID(ts.API.db, ts.TestFactor.ID)
+	require.EqualError(ts.T(), err, models.FactorNotFoundError{}.Error())
+	ts.requireRecoveryCodesRemoved(generateResp.ID, setID)
+	ts.requireRecoveryCodesDeletedWithLastFactor(generateResp.ID)
+
+	// The session upgraded by a recovery code is downgraded and loses its AMR claim.
+	downgraded, err := models.FindSessionByID(ts.API.db, verifySession.ID, false)
+	require.NoError(ts.T(), err)
+	require.Equal(ts.T(), models.AAL1.String(), downgraded.GetAAL())
+	require.Nil(ts.T(), downgraded.FactorID)
+	require.False(ts.T(), hasRecoveryCodeAMRClaim(downgraded))
 }
 
 func (ts *RecoveryCodesTestSuite) TestRecoveryCodesFactorListings() {

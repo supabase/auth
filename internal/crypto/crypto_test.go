@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"fmt"
 	"testing"
 
 	mrand "math/rand"
@@ -31,10 +32,26 @@ func TestGenerateOtp(t *testing.T) {
 		}
 		for idx, test := range tests {
 			t.Logf("test #%02d - exp %v using %v digits", idx, test.exp, test.digits)
-			otp := generateOtp(mr, test.digits)
+			otp := generateOtp(mr, test.digits, "0123456789")
 			assert.Equal(t, test.digits, len(otp))
 			assert.Equal(t, test.exp, otp)
 		}
+	}
+
+	// lengths whose upper bound does not fit in an int64
+	for _, digits := range []int{11, 18, 19, 32, 64} {
+		assert.Regexp(t, fmt.Sprintf("^[0-9]{%d}$", digits), GenerateOtp(digits, "0123456789"))
+	}
+
+	// custom character sets
+	for _, length := range []int{6, 64} {
+		assert.Regexp(t, fmt.Sprintf("^[ABCDEFGHJK]{%d}$", length), GenerateOtp(length, "ABCDEFGHJK"))
+		assert.Regexp(t, fmt.Sprintf("^[0-9a-zA-Z]{%d}$", length), GenerateOtp(length, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+	}
+
+	// multi-byte characters count as one each
+	for _, length := range []int{6, 64} {
+		assert.Regexp(t, fmt.Sprintf("^[αβγδεζηθικ]{%d}$", length), GenerateOtp(length, "αβγδεζηθικ"))
 	}
 
 	// and some heavily zero padded values
@@ -70,7 +87,7 @@ func TestGenerateOtp(t *testing.T) {
 			t.Logf("test #%02d - exp %v using %v digits (seed: %v)",
 				idx, test.exp, test.digits, test.seed)
 			mr := mrand.New(mrand.NewSource(test.seed)) // #nosec G404
-			otp := generateOtp(mr, test.digits)
+			otp := generateOtp(mr, test.digits, "0123456789")
 			assert.Equal(t, test.digits, len(otp))
 			assert.Equal(t, test.exp, otp)
 		}

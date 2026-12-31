@@ -31,6 +31,11 @@ type SAMLConfiguration struct {
 
 	ExternalURL string `json:"external_url,omitempty" split_words:"true"`
 
+	// CertificateHost overrides the host named in the SP certificate, which
+	// otherwise comes from API_EXTERNAL_URL. Setting it changes the
+	// certificate, so it is opt-in.
+	CertificateHost string `json:"certificate_host,omitempty" split_words:"true"`
+
 	RateLimitAssertion float64 `default:"15" split_words:"true"`
 }
 
@@ -92,6 +97,13 @@ func (c *SAMLConfiguration) Validate() error {
 				return err
 			}
 		}
+
+		if c.CertificateHost != "" {
+			u, err := url.Parse("https://" + c.CertificateHost)
+			if err != nil || u.Host != c.CertificateHost || u.Port() != "" {
+				return errors.New("SAML certificate host should be a host name without a scheme, port or path")
+			}
+		}
 	}
 
 	return nil
@@ -148,6 +160,9 @@ func (c *SAMLConfiguration) populateFields(externalURL string) (*x509.Certificat
 	host, _, err = net.SplitHostPort(parsedURL.Host)
 	if err != nil {
 		host = parsedURL.Host
+	}
+	if c.CertificateHost != "" {
+		host = c.CertificateHost
 	}
 
 	// SAML does not care much about the contents of the certificate, it

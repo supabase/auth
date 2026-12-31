@@ -20,6 +20,8 @@ type Vulnerability struct {
 
 var errParse = errors.New("parse error")
 
+const noVulns = "No vulnerabilities found."
+
 type parseState struct {
 	lines []string
 	pos   int
@@ -72,7 +74,7 @@ func (o *parseState) parse() error {
 		return o.fail("empty output")
 	}
 	switch v := o.text(); v {
-	case "No vulnerabilities found.":
+	case noVulns:
 		if o.scan() {
 			return o.fail(
 				"success followed by unexpected output: %q", o.text())
@@ -89,6 +91,12 @@ func (o *parseState) parse() error {
 func (o *parseState) parseSection() error {
 	if !o.scan() || o.text() != "" {
 		return o.fail("section was not followed by blank line")
+	}
+
+	// A clean scan reports that in the section, followed by the summary.
+	if next, _ := o.next(); next == noVulns {
+		o.scan()
+		return o.parseSummary()
 	}
 
 	var n int

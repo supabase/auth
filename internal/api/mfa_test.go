@@ -652,7 +652,7 @@ func (ts *MFATestSuite) TestMFAVerifyFactor() {
 			case models.Phone:
 				friendlyName := uuid.Must(uuid.NewV4()).String()
 				numDigits := 10
-				otp := crypto.GenerateOtp(numDigits)
+				otp := crypto.GenerateOtp(numDigits, ts.Config.OtpCharacterSet)
 				require.NoError(ts.T(), err)
 				phone := fmt.Sprintf("+%s", otp)
 				f = models.NewPhoneFactor(ts.TestUser, phone, friendlyName)

@@ -457,9 +457,11 @@ type ErrorSchemaWeakPasswordReasons string
 
 // IdentitySchema defines model for IdentitySchema.
 type IdentitySchema struct {
-	CreatedAt    *time.Time              `json:"created_at,omitempty"`
-	Email        *openapi_types.Email    `json:"email,omitempty"`
-	Id           *openapi_types.UUID     `json:"id,omitempty"`
+	CreatedAt *time.Time           `json:"created_at,omitempty"`
+	Email     *openapi_types.Email `json:"email,omitempty"`
+
+	// Id The user's identifier at the provider (its `sub` claim). A free-form string, not necessarily a UUID. Use `identity_id` to refer to this identity in API calls.
+	Id           *string                 `json:"id,omitempty"`
 	IdentityData *map[string]interface{} `json:"identity_data,omitempty"`
 	IdentityId   *openapi_types.UUID     `json:"identity_id,omitempty"`
 	LastSignInAt *time.Time              `json:"last_sign_in_at,omitempty"`

@@ -1079,7 +1079,8 @@ func (u *User) UpdateBannedUntil(tx *storage.Connection) error {
 }
 
 // RemoveUnconfirmedIdentities removes potentially malicious unconfirmed identities from a user (if any)
-func (u *User) RemoveUnconfirmedIdentities(tx *storage.Connection, identity *Identity) error {
+// and replaces the user's metadata with userMetaData.
+func (u *User) RemoveUnconfirmedIdentities(tx *storage.Connection, identity *Identity, userMetaData map[string]any) error {
 	if identity.Provider != "email" && identity.Provider != "phone" {
 		// user is unconfirmed so the password should be reset
 		u.EncryptedPassword = nil
@@ -1089,8 +1090,7 @@ func (u *User) RemoveUnconfirmedIdentities(tx *storage.Connection, identity *Ide
 	}
 
 	// user is unconfirmed so existing user_metadata should be overwritten
-	// to use the current identity metadata
-	u.UserMetaData = identity.IdentityData
+	u.UserMetaData = userMetaData
 	if terr := u.UpdateUserMetaData(tx, u.UserMetaData); terr != nil {
 		return terr
 	}
