@@ -290,7 +290,11 @@ func NewAPIWithVersion(globalConfig *conf.GlobalConfiguration, db *storage.Conne
 		// working. OAuth clients should use GET /oauth/userinfo instead; this
 		// will be revisited soon to reject OAuth client tokens on /user entirely.
 		r.Route("/user", func(r *router) {
-			r.With(api.requireAuthenticationAllowOAuthClient).Get("/", api.UserGet)
+			if globalConfig.OAuthServer.AllowUserEndpoint {
+				r.With(api.requireAuthenticationAllowOAuthClient).Get("/", api.UserGet)
+			} else {
+				r.With(api.requireAuthentication).Get("/", api.UserGet)
+			}
 			r.With(api.requireAuthentication).With(api.limitHandler(api.limiterOpts.User)).Put("/", api.UserUpdate)
 
 			r.With(api.requireAuthentication).Route("/identities", func(r *router) {
