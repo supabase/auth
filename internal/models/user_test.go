@@ -435,7 +435,7 @@ func (ts *UserTestSuite) TestRemoveUnconfirmedIdentities() {
 
 	require.False(ts.T(), user.IsConfirmed(), "user's email must not be confirmed")
 
-	require.NoError(ts.T(), user.RemoveUnconfirmedIdentities(ts.db, idTwitter))
+	require.NoError(ts.T(), user.RemoveUnconfirmedIdentities(ts.db, idTwitter, idTwitter.IdentityData))
 
 	// reload the user to check that identities are deleted from the db too
 	require.NoError(ts.T(), ts.db.Load(user))

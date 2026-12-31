@@ -10,36 +10,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/hkdf"
 )
 
-// GenerateOtp generates a random n digit otp
-func GenerateOtp(digits int) string {
-	return generateOtp(rand.Reader, digits)
+// GenerateOtp generates a random otp of the given length, drawing from the
+// characters in characterSet.
+func GenerateOtp(length int, characterSet string) string {
+	return generateOtp(rand.Reader, length, characterSet)
 }
 
-func generateOtp(r io.Reader, digits int) string {
-	// TODO(cstockton): Change the code to be below and propagate errors so we
-	// can have non-panicing bounds checks. This is just a defensive change so
-	// if someone changes OTP length in the future we don't end up with an
-	// overflowed float64 / panic.
-	//
-	// 	upper := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil)
-	// 	val := must(rand.Int(r, upper))
-	//
-	upper := math.Pow10(digits)
-	val := must(rand.Int(r, big.NewInt(int64(upper))))
+func generateOtp(r io.Reader, length int, characterSet string) string {
+	characters := []rune(characterSet)
+	base := big.NewInt(int64(len(characters)))
 
-	// adds a variable zero-padding to the left to ensure otp is uniformly random
-	expr := "%0" + strconv.Itoa(digits) + "v"
-	otp := fmt.Sprintf(expr, val.String())
+	// Draw a single number covering every possible otp, then write it in the
+	// base of the character set. Use big.Int as it can overflow int64.
+	upper := new(big.Int).Exp(base, big.NewInt(int64(length)), nil)
+	val := must(rand.Int(r, upper))
 
-	return otp
+	otp := make([]rune, length)
+	digit := new(big.Int)
+	for i := length - 1; i >= 0; i-- {
+		val.DivMod(val, base, digit)
+		otp[i] = characters[digit.Int64()]
+	}
+
+	return string(otp)
 }
 
 func GenerateTokenHash(emailOrPhone, otp string) string {

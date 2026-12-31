@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/fatih/structs"
@@ -15,6 +17,9 @@ import (
 	"github.com/supabase/auth/internal/models"
 	"github.com/supabase/auth/internal/storage"
 )
+
+// reservedIdentityClaims are the identity_data keys that should not be set by the client
+var reservedIdentityClaims = []string{"sub", "email", "email_verified", "phone", "phone_verified"}
 
 // SignupParams are the parameters the Signup endpoint accepts
 type SignupParams struct {
@@ -213,8 +218,14 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 				Subject: user.ID.String(),
 				Email:   user.GetEmail(),
 			})
+			// TODO(fm): keep client data out of identity_data entirely, leaving only server claims.
+			userMetaData := maps.Clone(identityData)
 			for k, v := range params.Data {
-				if _, ok := identityData[k]; !ok {
+				if _, ok := identityData[k]; ok {
+					continue
+				}
+				userMetaData[k] = v
+				if !slices.Contains(reservedIdentityClaims, k) {
 					identityData[k] = v
 				}
 			}
@@ -222,7 +233,7 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 			if terr != nil {
 				return terr
 			}
-			if terr := user.RemoveUnconfirmedIdentities(tx, identity); terr != nil {
+			if terr := user.RemoveUnconfirmedIdentities(tx, identity, userMetaData); terr != nil {
 				return terr
 			}
 		}
